@@ -32,6 +32,7 @@ import { useConfirm } from "@/components/confirm-provider";
 import { useSWRConfig } from "swr";
 import { AppearanceEditor, type AppearanceValue } from "@/components/appearance-editor";
 import { applyTheme, isDefaultAppearance } from "@/lib/theme-engine";
+import { BusinessProfileForm } from "@/components/business-profile-form";
 
 type CompanySettingsEditable = Omit<CompanySettings, "id">;
 
@@ -59,6 +60,7 @@ export default function CompanySettingsPage() {
   return (
     <div className="mx-auto max-w-2xl py-12 px-4 space-y-12">
       <CompanyProfileForm company={company} onSaved={setCompany} />
+      <BusinessProfileForm />
       <CompanyPreferencesForm
         settings={settings}
         onSaved={(s) => {

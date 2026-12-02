@@ -17,6 +17,7 @@ import { ModeToggle } from "./mode-toggle";
 import { resolveMediaUrl } from "@/lib/media";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { CompanyClock } from "./company-clock";
+import { BranchSwitcher } from "@/components/branch-switcher"
 export function DashboardNavbar() {
   const { user, logout } = useAuth();
   const { company } = useCompany();
@@ -29,6 +30,7 @@ export function DashboardNavbar() {
       {company?.name ?? "Dashboard"}
     </Link>
     <CompanyClock/>
+    <BranchSwitcher />
   </div>
       <div className="flex items-center gap-2">
         <ModeToggle />

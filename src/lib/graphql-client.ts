@@ -1,4 +1,5 @@
 import { graphqlUrl } from "./tenant";
+import { branchHeaders } from "./branch-store";
 
 export class GraphQLError extends Error {
   code?: string; field?: string; retryAfter?: number;
@@ -13,7 +14,11 @@ export async function gqlFetch<T = any>(
 ): Promise<T> {
 const res = await fetch(graphqlUrl(), {
   method: "POST",
-  headers: { "Content-Type": "application/json", "Apollo-Require-Preflight": "true" },
+  headers: {
+    "Content-Type": "application/json",
+    "Apollo-Require-Preflight": "true",
+    ...branchHeaders(),
+  },
   credentials: "include",
   body: JSON.stringify({ query, variables }),
 });
@@ -42,7 +47,7 @@ export async function gqlUpload<T = any>(
 
   const res = await fetch(graphqlUrl(), {
     method: "POST",
-    headers: { "Apollo-Require-Preflight": "true" },
+    headers: { "Apollo-Require-Preflight": "true", ...branchHeaders() },
     credentials: "include",
     body: form,
   });

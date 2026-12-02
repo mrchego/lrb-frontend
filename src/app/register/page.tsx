@@ -1,23 +1,30 @@
 "use client";
 
-import { useState , useEffect  } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { gqlFetch, GraphQLError } from "@/lib/graphql-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { REGISTER_COMPANY_MUTATION } from "./mutation";
-import { tenantAppUrl ,  getTenantSlug} from "@/lib/tenant";
+import { tenantAppUrl, getTenantSlug } from "@/lib/tenant";
 import { PhoneInput } from "@/components/phone-input";
+import { SearchableSelect, type SelectItem } from "@/components/searchable-select";
 import { checkPhone } from "@/lib/phone";
+import {
+  BUSINESS_CATEGORIES_QUERY,
+  fromTimeInput,
+  type BusinessCategoryChoice,
+} from "@/lib/business";
 
 export default function RegisterPage() {
   const router = useRouter();
   useEffect(() => {
-  if (getTenantSlug()) {
-    router.replace("/login");
-  }
-}, [router]);
+    if (getTenantSlug()) {
+      router.replace("/login");
+    }
+  }, [router]);
+
   const [form, setForm] = useState({
     name: "",
     slug: "",
@@ -26,13 +33,30 @@ export default function RegisterPage() {
     country: "",
     city: "",
     address: "",
+    businessCategory: "",
+    taxIdentifier: "",
+    profitMarginPercent: "0",
+    businessDayCloseTime: "00:00",
+    reportDeliveryTime: "00:00",
     adminEmail: "",
     adminPassword: "",
     adminFirstName: "",
     adminLastName: "",
   });
+  const [categories, setCategories] = useState<BusinessCategoryChoice[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    gqlFetch<{ businessCategories: BusinessCategoryChoice[] }>(BUSINESS_CATEGORIES_QUERY)
+      .then((d) => setCategories(d.businessCategories))
+      .catch(() => setError("Could not load business categories. Please refresh."));
+  }, []);
+
+  const categoryItems = useMemo<SelectItem[]>(
+    () => categories.map((c) => ({ value: c.value, label: c.label })),
+    [categories],
+  );
 
   const update = (key: string) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -41,25 +65,33 @@ export default function RegisterPage() {
     e.preventDefault();
     const phoneCheck = checkPhone(form.phone);
     if (!phoneCheck.ok) { setError(phoneCheck.message); return; }
+    if (!form.businessCategory) { setError("Choose your business category."); return; }
+    const margin = Number(form.profitMarginPercent);
+    if (!Number.isFinite(margin) || margin < 0 || margin > 100) {
+      setError("Profit margin must be between 0 and 100.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       const data = await gqlFetch<{
         registerCompany: { success: boolean; errors: any[] };
-      }>(REGISTER_COMPANY_MUTATION, { input: form });
+      }>(REGISTER_COMPANY_MUTATION, {
+        input: {
+          ...form,
+          businessDayCloseTime: fromTimeInput(form.businessDayCloseTime),
+          reportDeliveryTime: fromTimeInput(form.reportDeliveryTime),
+        },
+      });
       if (data.registerCompany.success) {
-  window.location.assign(
-    tenantAppUrl(form.slug, `/verify-email?email=${encodeURIComponent(form.adminEmail)}`),
-  );
-} else {
-        setError(
-          data.registerCompany.errors?.[0]?.message ?? "Registration failed.",
+        window.location.assign(
+          tenantAppUrl(form.slug, `/verify-email?email=${encodeURIComponent(form.adminEmail)}`),
         );
+      } else {
+        setError(data.registerCompany.errors?.[0]?.message ?? "Registration failed.");
       }
     } catch (err) {
-      setError(
-        err instanceof GraphQLError ? err.message : "Something went wrong.",
-      );
+      setError(err instanceof GraphQLError ? err.message : "Something went wrong.");
     } finally {
       setSubmitting(false);
     }
@@ -74,35 +106,28 @@ export default function RegisterPage() {
           <Input value={form.name} onChange={update("name")} required />
         </div>
         <div>
-  <Label>Company URL</Label>
-  <div className="flex items-center">
-    <Input
-      value={form.slug}
-      onChange={update("slug")}
-      placeholder="your-company"
-      required
-    />
-    <span className="ml-2 text-sm text-muted-foreground">
-      .localhost
-    </span>
-  </div>
-</div>
+          <Label>Company URL</Label>
+          <div className="flex items-center">
+            <Input
+              value={form.slug}
+              onChange={update("slug")}
+              placeholder="your-company"
+              required
+            />
+            <span className="ml-2 text-sm text-muted-foreground">.localhost</span>
+          </div>
+        </div>
         <div>
           <Label>Company email</Label>
-          <Input
-            type="email"
-            value={form.email}
-            onChange={update("email")}
-            required
-          />
+          <Input type="email" value={form.email} onChange={update("email")} required />
         </div>
         <div>
           <Label>Phone</Label>
           <PhoneInput
-      value={form.phone}
-      onChange={(phone) => setForm((f) => ({ ...f, phone }))}
-      required
-    />
+            value={form.phone}
+            onChange={(phone) => setForm((f) => ({ ...f, phone }))}
+            required
+          />
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
@@ -118,42 +143,70 @@ export default function RegisterPage() {
           <Label>Address</Label>
           <Input value={form.address} onChange={update("address")} required />
         </div>
+
+        <hr className="my-4" />
+        <h2 className="text-sm font-semibold">About your business</h2>
+        <div>
+          <Label>Business category</Label>
+          <SearchableSelect
+            value={form.businessCategory}
+            items={categoryItems}
+            placeholder="Select your category…"
+            onChange={(v) => setForm((f) => ({ ...f, businessCategory: v }))}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <Label>Tax identifier (optional)</Label>
+            <Input
+              value={form.taxIdentifier}
+              onChange={update("taxIdentifier")}
+              placeholder="e.g. KRA PIN"
+              maxLength={50}
+            />
+          </div>
+          <div>
+            <Label>Profit margin (%)</Label>
+            <Input
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={100}
+              step="0.01"
+              value={form.profitMarginPercent}
+              onChange={update("profitMarginPercent")}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <Label>Business day closes at</Label>
+            <Input type="time" value={form.businessDayCloseTime} onChange={update("businessDayCloseTime")} required />
+          </div>
+          <div>
+            <Label>Report delivery time</Label>
+            <Input type="time" value={form.reportDeliveryTime} onChange={update("reportDeliveryTime")} required />
+          </div>
+        </div>
+
         <hr className="my-4" />
         <div className="grid grid-cols-2 gap-4">
           <div>
             <Label>Your first name</Label>
-            <Input
-              value={form.adminFirstName}
-              onChange={update("adminFirstName")}
-              required
-            />
+            <Input value={form.adminFirstName} onChange={update("adminFirstName")} required />
           </div>
           <div>
             <Label>Your last name</Label>
-            <Input
-              value={form.adminLastName}
-              onChange={update("adminLastName")}
-              required
-            />
+            <Input value={form.adminLastName} onChange={update("adminLastName")} required />
           </div>
         </div>
         <div>
           <Label>Your email</Label>
-          <Input
-            type="email"
-            value={form.adminEmail}
-            onChange={update("adminEmail")}
-            required
-          />
+          <Input type="email" value={form.adminEmail} onChange={update("adminEmail")} required />
         </div>
         <div>
           <Label>Password</Label>
-          <Input
-            type="password"
-            value={form.adminPassword}
-            onChange={update("adminPassword")}
-            required
-          />
+          <Input type="password" value={form.adminPassword} onChange={update("adminPassword")} required />
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
         <Button type="submit" disabled={submitting} className="w-full">
