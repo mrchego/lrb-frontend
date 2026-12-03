@@ -6069,7 +6069,7 @@ export function notifyBulkResult(
 }
 
 
--> columns.tsx -> "use client";
+-> columns.tsx ->"use client";
 
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -6078,6 +6078,7 @@ import { ArrowUpDown } from "lucide-react";
 import { type DataTableFeatures } from "./data-table-features";
 import { ManagedUser } from "./type";
 import { UserRowActions } from "./user-row-actions";
+import { UserAvatar } from "./user-avatar";
 
 const columnHelper = createColumnHelper<DataTableFeatures, ManagedUser>();
 
@@ -6111,6 +6112,24 @@ export function getUserColumns(currentUserId: string, mutateUsers: () => void) {
           Email <ArrowUpDown className="ml-2 h-4 w-4 opacity-70" />
         </div>
       ),
+      // Avatar + email. No picture uploaded -> the avatar falls back to initials.
+      cell: ({ row }) => {
+        const u = row.original;
+        return (
+          <div className="flex items-center gap-3 min-w-0">
+            <UserAvatar user={u} className="h-8 w-8" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{u.email}</p>
+              {/* the Name column is hidden below sm, so show it here instead */}
+              {u.fullName && (
+                <p className="truncate text-xs text-muted-foreground sm:hidden">
+                  {u.fullName}
+                </p>
+              )}
+            </div>
+          </div>
+        );
+      },
     }),
     columnHelper.accessor("fullName", {
       header: "Name",
@@ -6201,7 +6220,7 @@ export function getUserColumns(currentUserId: string, mutateUsers: () => void) {
       id: "actions",
       header: () => <div className="text-right">Actions</div>,
       cell: ({ row }) => (
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-1">
           <UserRowActions
             target={row.original}
             currentUserId={currentUserId}
@@ -6792,7 +6811,7 @@ function UsersPageContent() {
     users(isActive: $isActive, canLogin: $canLogin, search: $search, created: $created, limit: $limit, offset: $offset) {
       totalCount
       items {
-        id email firstName lastName fullName phone
+        id email firstName lastName fullName phone avatar { url name }
         isFounder isCofounder hasFounderAccess roles { id name } hasCustomPermissions canLogin isActive isLocked
         passwordResetRequired failedLoginAttempts lockedUntil
         lastLogin createdAt
@@ -6802,13 +6821,33 @@ function UsersPageContent() {
   }
 `;
 
--> type.ts -> export type ManagedUser = {
+export const USER_DETAIL_QUERY = `
+  query UserDetail($userId: ID!) {
+    user(userId: $userId) {
+      id email firstName lastName fullName phone
+      avatar { url name }
+      isFounder isCofounder hasFounderAccess
+      roles { id name }
+      hasCustomPermissions
+      canLogin isActive isLocked lockedUntil
+      passwordResetRequired failedLoginAttempts
+      isEmailVerified lastPasswordChange
+      dateJoined lastLogin createdAt updatedAt
+      company { id name }
+      hasAllBranchAccess
+      branches { id name code city phone isPrimary isActive }
+    }
+  }
+`;
+
+-> type.ts ->export type ManagedUser = {
   id: string;
   email: string;
   firstName: string;
   lastName: string;
   fullName: string;
   phone: string;
+  avatar?: { url: string; name: string } | null;
   isFounder: boolean;
   isCofounder: boolean;
   hasFounderAccess: boolean;
@@ -6834,6 +6873,121 @@ export type BulkUserActionResult = {
   succeededIds: string[];
   failed: BulkActionFailure[];
 };
+
+export type UserBranch = {
+  id: string;
+  name: string;
+  code: string;
+  city: string;
+  phone: string;
+  isPrimary: boolean;
+  isActive: boolean;
+};
+
+/** Everything the single-user page shows (query: USER_DETAIL_QUERY). */
+export type UserDetail = ManagedUser & {
+  isEmailVerified: boolean;
+  lastPasswordChange: string | null;
+  dateJoined: string;
+  updatedAt: string;
+  hasAllBranchAccess: boolean;
+  branches: UserBranch[];
+};-> user-avatar.tsx -> "use client";
+
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { resolveMediaUrl } from "@/lib/media";
+import { cn } from "@/lib/utils";
+
+export type AvatarUser = {
+  email: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  fullName?: string | null;
+  avatar?: { url: string; name: string } | null;
+};
+
+/** "JD" for John Doe, "JO" for a lone "john", falls back to the email. */
+export function userInitials(u: AvatarUser): string {
+  const first = u.firstName?.trim();
+  const last = u.lastName?.trim();
+  if (first && last) return (first[0] + last[0]).toUpperCase();
+  const base = first || u.fullName?.trim() || u.email;
+  return base.slice(0, 2).toUpperCase();
+}
+
+/**
+ * The user's uploaded picture when there is one; otherwise their initials.
+ * (AvatarFallback also shows if the image URL fails to load.)
+ */
+export function UserAvatar({
+  user,
+  className,
+}: {
+  user: AvatarUser;
+  className?: string;
+}) {
+  return (
+    <Avatar className={cn("h-8 w-8 shrink-0", className)}>
+      <AvatarImage
+        src={resolveMediaUrl(user.avatar?.url)}
+        alt={user.fullName || user.email}
+      />
+      <AvatarFallback className="text-xs font-medium">
+        {userInitials(user)}
+      </AvatarFallback>
+    </Avatar>
+  );
+}-> user-badges.tsx -> import { Badge } from "@/components/ui/badge";
+import type { ManagedUser } from "./type";
+
+type BadgeUser = Pick<
+  ManagedUser,
+  "isFounder" | "isCofounder" | "isActive" | "isLocked" | "canLogin"
+>;
+
+// Same rules as the Status / Role columns in columns.tsx.
+export function UserStatusBadge({ user }: { user: BadgeUser }) {
+  const isDeleted = !user.isActive && !user.canLogin;
+  if (isDeleted)
+    return (
+      <Badge className="bg-gray-200 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+        Deleted
+      </Badge>
+    );
+  if (user.isLocked)
+    return (
+      <Badge className="bg-yellow-100 text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300">
+        Locked
+      </Badge>
+    );
+  return (
+    <Badge
+      className={
+        user.isActive
+          ? "bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300"
+          : "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300"
+      }
+    >
+      {user.isActive ? "Active" : "Inactive"}
+    </Badge>
+  );
+}
+
+export function UserLevelBadge({ user }: { user: BadgeUser }) {
+  if (user.isFounder)
+    return (
+      <Badge className="bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-300">
+        Founder
+      </Badge>
+    );
+  if (user.isCofounder)
+    return (
+      <Badge className="bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300">
+        Co-founder
+      </Badge>
+    );
+  return <Badge variant="outline">Staff</Badge>;
+} ->
 use-bulk-user-action.ts ->// app/dashboard/users/use-bulk-user-action.ts
 "use client";
 
@@ -7079,6 +7233,7 @@ export function UserActionButton({
 -> user-row-actions.tsx -> "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -7090,6 +7245,7 @@ import {
 import { Sheet } from "@/components/ui/sheet";
 import {
   Edit,
+  Eye,
   KeyRound,
   Lock,
   MoreHorizontal,
@@ -7114,6 +7270,7 @@ export function UserRowActions({
   mutateUsers: () => void;
 }) {
   const [editOpen, setEditOpen] = useState(false);
+  const router = useRouter();
   const isSelf = target.id === currentUserId;
 
   // delete_user() sets both is_active=False and can_login=False.
@@ -7129,6 +7286,17 @@ export function UserRowActions({
 
   return (
     <>
+      {/* Eye: open this person's full page (overview, access & branches, permissions) */}
+      <Button
+        variant="ghost"
+        className="h-8 w-8 p-0"
+        title="View user"
+        onClick={() => router.push(`/dashboard/users/${target.id}`)}
+      >
+        <span className="sr-only">View user</span>
+        <Eye className="h-4 w-4" />
+      </Button>
+
       <DropdownMenu>
         <DropdownMenuTrigger
           render={<Button variant="ghost" className="h-8 w-8 p-0" />}
@@ -7265,6 +7433,608 @@ export function UserRowActions({
         />
       </Sheet>
     </>
+  );
+} [userId]/info-grid.tsx -> import type { ComponentType, ReactNode } from "react";
+
+/** A titled block of label/value pairs (used by the Overview and Access tabs). */
+export function InfoSection({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: ComponentType<{ className?: string }>;
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-2">
+      <h3 className="flex items-center gap-2 text-sm font-semibold">
+        <Icon className="h-4 w-4 text-muted-foreground" />
+        {title}
+      </h3>
+      <div className="grid grid-cols-1 gap-x-6 gap-y-4 rounded-md border p-4 sm:grid-cols-2">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+export function InfoField({
+  label,
+  children,
+}: {
+  label: string;
+  children?: ReactNode;
+}) {
+  const empty = children === null || children === undefined || children === "";
+  return (
+    <div className="min-w-0">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <div className="mt-0.5 break-words text-sm font-medium">
+        {empty ? <span className="text-muted-foreground">—</span> : children}
+      </div>
+    </div>
+  );
+} -> [userId]/overview-tab.tsx -> "use client";
+
+import { Badge } from "@/components/ui/badge";
+import { Briefcase, Clock, Mail, Phone, ShieldCheck, User as UserIcon } from "lucide-react";
+import { useCompanyTime } from "@/lib/use-company-time";
+import type { UserDetail } from "../type";
+import { UserAvatar } from "../user-avatar";
+import { UserLevelBadge, UserStatusBadge } from "../user-badges";
+import { InfoField, InfoSection } from "./info-grid";
+
+const yesNo = (v: boolean) => (v ? "Yes" : "No");
+
+/** Everything we know about the person, avatar included. */
+export function OverviewTab({ user }: { user: UserDetail }) {
+  const { formatDateTime } = useCompanyTime();
+  const when = (v: string | null | undefined, never = "Never") =>
+    v ? formatDateTime(v) : never;
+
+  const roleNames = user.roles.map((r) => r.name);
+
+  return (
+    <div className="space-y-6">
+      {/* identity card */}
+      <div className="flex flex-col gap-4 rounded-md border p-4 sm:flex-row sm:items-center">
+        <UserAvatar user={user} className="h-20 w-20 text-xl" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-lg font-semibold">
+            {user.fullName || user.email}
+          </p>
+          <p className="truncate text-sm text-muted-foreground">{user.email}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <UserLevelBadge user={user} />
+            <UserStatusBadge user={user} />
+            {roleNames.map((n) => (
+              <Badge key={n} variant="secondary">
+                {n}
+              </Badge>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <InfoSection icon={UserIcon} title="Personal information">
+        <InfoField label="First name">{user.firstName}</InfoField>
+        <InfoField label="Last name">{user.lastName}</InfoField>
+        <InfoField label="Email">
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <Mail className="h-3.5 w-3.5 text-muted-foreground" />
+            {user.email}
+            <Badge variant={user.isEmailVerified ? "secondary" : "outline"}>
+              {user.isEmailVerified ? "Verified" : "Not verified"}
+            </Badge>
+          </span>
+        </InfoField>
+        <InfoField label="Phone">
+          {user.phone ? (
+            <span className="inline-flex items-center gap-2">
+              <Phone className="h-3.5 w-3.5 text-muted-foreground" />
+              {user.phone}
+            </span>
+          ) : null}
+        </InfoField>
+      </InfoSection>
+
+      <InfoSection icon={Briefcase} title="Work information">
+        <InfoField label="Access level">
+          {user.isFounder ? "Founder" : user.isCofounder ? "Co-founder" : "Staff"}
+        </InfoField>
+        <InfoField label="Role">
+          {user.hasFounderAccess
+            ? "Full access (founder level)"
+            : roleNames.length
+              ? roleNames.join(", ")
+              : "No role"}
+        </InfoField>
+        <InfoField label="Company">{user.company?.name}</InfoField>
+        <InfoField label="Login access">
+          {user.canLogin ? "Can sign in" : "Record only (no login)"}
+        </InfoField>
+        <InfoField label="Custom permissions">
+          {user.hasFounderAccess ? "Not applicable" : yesNo(user.hasCustomPermissions)}
+        </InfoField>
+      </InfoSection>
+
+      <InfoSection icon={ShieldCheck} title="Account information">
+        <InfoField label="Account status">
+          <UserStatusBadge user={user} />
+        </InfoField>
+        <InfoField label="Password reset required">
+          {yesNo(user.passwordResetRequired)}
+        </InfoField>
+        <InfoField label="Failed login attempts">
+          {String(user.failedLoginAttempts)}
+        </InfoField>
+        {user.isLocked && (
+          <InfoField label="Locked until">{when(user.lockedUntil, "—")}</InfoField>
+        )}
+        <InfoField label="Last login">{when(user.lastLogin)}</InfoField>
+        <InfoField label="Last password change">
+          {when(user.lastPasswordChange)}
+        </InfoField>
+      </InfoSection>
+
+      <InfoSection icon={Clock} title="Timeline">
+        <InfoField label="Joined">{when(user.dateJoined, "—")}</InfoField>
+        <InfoField label="Record created">{when(user.createdAt, "—")}</InfoField>
+        <InfoField label="Last updated">{when(user.updatedAt, "—")}</InfoField>
+      </InfoSection>
+    </div>
+  );
+} -> [userId]/access-tab.tsx -> "use client";
+
+import Link from "next/link";
+import { Badge } from "@/components/ui/badge";
+import { CheckCircle2, Building2, KeyRound, Store } from "lucide-react";
+import type { UserDetail } from "../type";
+import { InfoField, InfoSection } from "./info-grid";
+
+/** Which branches this person can work in, and why. */
+export function AccessTab({ user }: { user: UserDetail }) {
+  const { branches } = user;
+  const scope = user.hasAllBranchAccess
+    ? "All branches"
+    : branches.length === 0
+      ? "No branches assigned"
+      : branches.length === 1
+        ? "One branch only"
+        : `${branches.length} assigned branches`;
+
+  const primary = branches.find((b) => b.isPrimary);
+
+  return (
+    <div className="space-y-6">
+      {!user.canLogin && (
+        <div className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">
+          This person is a record only (no login), so branch access doesn&apos;t
+          apply to them.
+        </div>
+      )}
+
+      <section className="space-y-2">
+        <div className="flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <Store className="h-4 w-4 text-muted-foreground" />
+            Branch access
+          </h3>
+          <span className="text-xs text-muted-foreground">
+            {branches.length} {branches.length === 1 ? "branch" : "branches"}
+          </span>
+        </div>
+
+        {branches.length === 0 ? (
+          <div className="rounded-md border p-4 text-sm text-muted-foreground">
+            {user.canLogin
+              ? "No active branch is assigned yet, so they can't work anywhere after signing in."
+              : "No branches."}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {branches.map((b) => (
+              <div
+                key={b.id}
+                className="flex items-center gap-3 rounded-md border p-3"
+              >
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted">
+                  <Building2 className="h-4 w-4 text-muted-foreground" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{b.name}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {[b.code, b.city].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+                {b.isPrimary && <Badge variant="secondary">Primary</Badge>}
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <InfoSection icon={KeyRound} title="Access summary">
+        <InfoField label="Branch scope">{scope}</InfoField>
+        <InfoField label="Company primary branch">
+          {primary ? primary.name : user.hasAllBranchAccess ? "Included" : "Not assigned"}
+        </InfoField>
+      </InfoSection>
+
+      {!user.hasAllBranchAccess && user.canLogin && (
+        <p className="text-xs text-muted-foreground">
+          To change which branches they can enter, go to{" "}
+          <Link
+            href="/dashboard/settings/branches"
+            className="underline underline-offset-2"
+          >
+            Settings → Branches → Staff access
+          </Link>
+          .
+        </p>
+      )}
+      {user.hasAllBranchAccess && (
+        <p className="text-xs text-muted-foreground">
+          Founders and co-founders can enter every active branch, so there is
+          nothing to assign.
+        </p>
+      )}
+    </div>
+  );
+}-> [userId]/permissions-tab.tsx -> "use client";
+
+import { useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { CheckCircle2, ShieldCheck, XCircle } from "lucide-react";
+import { Loading } from "@/components/loading";
+import { cn } from "@/lib/utils";
+import type { Permission } from "../../roles/type";
+import type { UserDetail } from "../type";
+
+/**
+ * Read-only view of what this person can do, grouped by app (Permission.category).
+ * A new app's permissions in the registry show up here automatically.
+ * Editing happens through the "Edit staff role & permissions" button on the page.
+ */
+export function PermissionsTab({
+  user,
+  permissions,
+  codenames,
+  loading,
+}: {
+  user: UserDetail;
+  permissions: Permission[] | undefined;
+  codenames: string[] | undefined;
+  loading: boolean;
+}) {
+  const [enabledOnly, setEnabledOnly] = useState(false);
+  const fullAccess = user.hasFounderAccess;
+
+  const enabled = useMemo(
+    () =>
+      fullAccess
+        ? new Set((permissions ?? []).map((p) => p.codename))
+        : new Set(codenames ?? []),
+    [fullAccess, permissions, codenames],
+  );
+
+  const groups = useMemo(() => {
+    const map = new Map<string, Permission[]>();
+    for (const p of permissions ?? []) {
+      const app = p.category || "General";
+      map.set(app, [...(map.get(app) ?? []), p]);
+    }
+    return Array.from(map, ([app, perms]) => ({ app, perms }));
+  }, [permissions]);
+
+  if (loading || !permissions) return <Loading variant="inline" size="sm" className="py-12" />;
+
+  const total = permissions.length;
+  const enabledCount = permissions.filter((p) => enabled.has(p.codename)).length;
+
+  return (
+    <div className="space-y-6">
+      {fullAccess && (
+        <div className="flex items-start gap-3 rounded-md border bg-muted/40 p-4 text-sm">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+          <p>
+            {user.isFounder ? "The founder" : "Co-founders"} always{" "}
+            {user.isFounder ? "has" : "have"} full access, so every permission is on and
+            can&apos;t be changed here.
+          </p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-3">
+        <Stat label="Total permissions" value={total} />
+        <Stat label="Enabled" value={enabledCount} tone="good" />
+        <Stat label="Disabled" value={total - enabledCount} />
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <p className="flex items-center gap-2 text-sm font-semibold">
+            <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+            Permissions
+          </p>
+          {!fullAccess && (
+            <p className="text-xs text-muted-foreground">
+              Role: {user.roles.map((r) => r.name).join(", ") || "none"}
+              {user.hasCustomPermissions && " · with custom changes"}
+            </p>
+          )}
+        </div>
+        <Button
+          size="sm"
+          variant={enabledOnly ? "default" : "outline"}
+          onClick={() => setEnabledOnly((v) => !v)}
+        >
+          Enabled only
+        </Button>
+      </div>
+
+      <div className="space-y-4">
+        {groups.map(({ app, perms }) => {
+          const on = perms.filter((p) => enabled.has(p.codename));
+          const shown = enabledOnly ? on : perms;
+          if (shown.length === 0) return null;
+          return (
+            <section key={app} className="overflow-hidden rounded-md border">
+              <header className="flex items-center justify-between bg-muted/50 px-4 py-2.5">
+                <div>
+                  <p className="text-sm font-semibold">{app}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {on.length} of {perms.length} enabled
+                  </p>
+                </div>
+                <span className="text-xs text-muted-foreground">{perms.length}</span>
+              </header>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+                {shown.map((p) => {
+                  const isOn = enabled.has(p.codename);
+                  return (
+                    <div
+                      key={p.codename}
+                      className="flex items-start gap-2.5 border-t px-4 py-3 first:border-t-0"
+                    >
+                      {isOn ? (
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
+                      ) : (
+                        <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/60" />
+                      )}
+                      <div className="min-w-0">
+                        <p className={cn("text-sm font-medium", !isOn && "text-muted-foreground")}>
+                          {p.label}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {isOn ? "Allowed" : "Not allowed"}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+        {groups.length === 0 && (
+          <p className="text-sm text-muted-foreground">No permissions available.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone?: "good";
+}) {
+  return (
+    <div className="rounded-md border p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p
+        className={cn(
+          "mt-1 text-2xl font-semibold",
+          tone === "good" && "text-green-600",
+        )}
+      >
+        {value}
+      </p> 
+    </div>
+  );
+}-> [userId]/page.tsx -> "use client";
+
+import { useState } from "react";
+import useSWR from "swr";
+import { useParams, useRouter } from "next/navigation";
+import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { RequireSuperuser } from "@/components/require-superuser";
+import { Loading } from "@/components/loading";
+import { gqlFetch } from "@/lib/graphql-client";
+import { EFFECTIVE_PERMISSIONS_QUERY } from "@/lib/queries";
+import { PERMISSIONS_QUERY, ROLES_QUERY } from "../../roles/query";
+import type { Permission, Role } from "../../roles/type";
+// The same dialog the Staff page uses for "Edit role & permissions".
+import { EditStaffAccessDialog } from "../../staff/edit-staff-access-dialog";
+import { USER_DETAIL_QUERY } from "../query";
+import type { UserDetail } from "../type";
+import { UserAvatar } from "../user-avatar";
+import { UserLevelBadge, UserStatusBadge } from "../user-badges";
+import { AccessTab } from "./access-tab";
+import { OverviewTab } from "./overview-tab";
+import { PermissionsTab } from "./permissions-tab";
+
+export default function UserDetailPage() {
+  return (
+    <RequireSuperuser>
+      <UserDetailContent />
+    </RequireSuperuser>
+  );
+}
+
+function UserDetailContent() {
+  const { userId } = useParams<{ userId: string }>();
+  const router = useRouter();
+  const [editOpen, setEditOpen] = useState(false);
+
+  const {
+    data,
+    error,
+    isLoading,
+    mutate: mutateUser,
+  } = useSWR(
+    userId ? ["user-detail", userId] : null,
+    () => gqlFetch<{ user: UserDetail | null }>(USER_DETAIL_QUERY, { userId }),
+    { revalidateOnFocus: false },
+  );
+  const user = data?.user ?? null;
+
+  // Roles + the full permission list: needed for the permissions tab and the edit dialog.
+  const { data: catalog } = useSWR(
+    "roles-and-permissions",
+    async () => {
+      const [r, p] = await Promise.all([
+        gqlFetch<{ roles: Role[] }>(ROLES_QUERY),
+        gqlFetch<{ permissions: Permission[] }>(PERMISSIONS_QUERY),
+      ]);
+      return { roles: r.roles, permissions: p.permissions };
+    },
+    { revalidateOnFocus: false },
+  );
+
+  // What this person can actually do right now (role + their own changes).
+  // Founders/co-founders skip this: they always have everything.
+    // What this person can actually do right now (role + their own changes).
+  // Founders/co-founders skip this: they always have everything.
+  const needsEffective = !!user && !user.hasFounderAccess;
+  const {
+    data: effective,
+    isLoading: effectiveLoading,
+    mutate: mutateEffective,
+  } = useSWR(
+    needsEffective ? (["user-effective-permissions", userId] as const) : null,
+    ([, id]) =>
+      gqlFetch<{ effectivePermissions: { codenames: string[] } }>(
+        EFFECTIVE_PERMISSIONS_QUERY,
+        { userId: id },
+      ),
+    { revalidateOnFocus: false },
+  );
+  
+  if (isLoading) return <Loading />;
+
+  if (error || !user) {
+    return (
+      <div className="space-y-4 p-8">
+        <p className="text-sm text-red-600">
+          {error instanceof Error ? error.message : "User not found."}
+        </p>
+        <Button variant="outline" onClick={() => router.push("/dashboard/users")}>
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to users
+        </Button>
+      </div>
+    );
+  }
+
+  // Same rule as the Staff page row action: founders always have full access, and the
+  // backend refuses people without login access.
+  const canEditAccess = !user.hasFounderAccess && user.canLogin;
+  const editHint = user.hasFounderAccess
+    ? "Founders and co-founders always have full access."
+    : !user.canLogin
+      ? "This person has no login access. Give them login access on the Staff page first."
+      : undefined;
+
+  return (
+    <div>
+      {/* header */}
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="shrink-0"
+            onClick={() => router.push("/dashboard/users")}
+          >
+            <span className="sr-only">Back to users</span>
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <UserAvatar user={user} className="h-12 w-12 text-base" />
+          <div className="min-w-0">
+            <h1 className="truncate text-xl font-semibold">
+              {user.fullName || user.email}
+            </h1>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span className="truncate">{user.email}</span>
+              <UserLevelBadge user={user} />
+              <UserStatusBadge user={user} />
+            </div>
+          </div>
+        </div>
+
+        <Button
+          onClick={() => setEditOpen(true)}
+          disabled={!canEditAccess || !catalog}
+          title={editHint}
+          className="w-full sm:w-auto"
+        >
+          <ShieldCheck className="mr-2 h-4 w-4" />
+          Edit staff role &amp; permissions
+        </Button>
+      </div>
+
+      <Tabs defaultValue="overview" className="w-full">
+        <div className="overflow-x-auto">
+          <TabsList className="w-max min-w-full sm:w-auto">
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="access">Access &amp; Branches</TabsTrigger>
+            <TabsTrigger value="permissions">Permissions</TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="overview" className="mt-4">
+          <OverviewTab user={user} />
+        </TabsContent>
+
+        <TabsContent value="access" className="mt-4">
+          <AccessTab user={user} />
+        </TabsContent>
+
+        <TabsContent value="permissions" className="mt-4">
+          <PermissionsTab
+            user={user}
+            permissions={catalog?.permissions}
+            codenames={effective?.effectivePermissions.codenames}
+            loading={!catalog || (!user.hasFounderAccess && effectiveLoading)}
+          />
+        </TabsContent>
+      </Tabs>
+
+      {catalog && (
+        <EditStaffAccessDialog
+          target={user}
+          roles={catalog.roles}
+          permissions={catalog.permissions}
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          onSaved={() => {
+            // role + permissions changed: refresh the header/overview and the permissions tab
+            mutateUser();
+            mutateEffective();
+          }}
+        />
+      )}
+    </div>
   );
 }
 -> staff ->branch-picker.tsx ->"use client";

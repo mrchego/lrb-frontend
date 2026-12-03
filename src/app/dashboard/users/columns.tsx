@@ -7,6 +7,7 @@ import { ArrowUpDown } from "lucide-react";
 import { type DataTableFeatures } from "./data-table-features";
 import { ManagedUser } from "./type";
 import { UserRowActions } from "./user-row-actions";
+import { UserAvatar } from "./user-avatar";
 
 const columnHelper = createColumnHelper<DataTableFeatures, ManagedUser>();
 
@@ -40,6 +41,24 @@ export function getUserColumns(currentUserId: string, mutateUsers: () => void) {
           Email <ArrowUpDown className="ml-2 h-4 w-4 opacity-70" />
         </div>
       ),
+      // Avatar + email. No picture uploaded -> the avatar falls back to initials.
+      cell: ({ row }) => {
+        const u = row.original;
+        return (
+          <div className="flex items-center gap-3 min-w-0">
+            <UserAvatar user={u} className="h-8 w-8" />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium">{u.email}</p>
+              {/* the Name column is hidden below sm, so show it here instead */}
+              {u.fullName && (
+                <p className="truncate text-xs text-muted-foreground sm:hidden">
+                  {u.fullName}
+                </p>
+              )}
+            </div>
+          </div>
+        );
+      },
     }),
     columnHelper.accessor("fullName", {
       header: "Name",
@@ -130,7 +149,7 @@ export function getUserColumns(currentUserId: string, mutateUsers: () => void) {
       id: "actions",
       header: () => <div className="text-right">Actions</div>,
       cell: ({ row }) => (
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-1">
           <UserRowActions
             target={row.original}
             currentUserId={currentUserId}

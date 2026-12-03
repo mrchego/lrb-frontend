@@ -5,6 +5,7 @@ export type ManagedUser = {
   lastName: string;
   fullName: string;
   phone: string;
+  avatar?: { url: string; name: string } | null;
   isFounder: boolean;
   isCofounder: boolean;
   hasFounderAccess: boolean;
@@ -31,3 +32,22 @@ export type BulkUserActionResult = {
   failed: BulkActionFailure[];
 };
 
+export type UserBranch = {
+  id: string;
+  name: string;
+  code: string;
+  city: string;
+  phone: string;
+  isPrimary: boolean;
+  isActive: boolean;
+};
+
+/** Everything the single-user page shows (query: USER_DETAIL_QUERY). */
+export type UserDetail = ManagedUser & {
+  isEmailVerified: boolean;
+  lastPasswordChange: string | null;
+  dateJoined: string;
+  updatedAt: string;
+  hasAllBranchAccess: boolean;
+  branches: UserBranch[];
+};

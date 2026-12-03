@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -12,6 +13,7 @@ import {
 import { Sheet } from "@/components/ui/sheet";
 import {
   Edit,
+  Eye,
   KeyRound,
   Lock,
   MoreHorizontal,
@@ -36,6 +38,7 @@ export function UserRowActions({
   mutateUsers: () => void;
 }) {
   const [editOpen, setEditOpen] = useState(false);
+  const router = useRouter();
   const isSelf = target.id === currentUserId;
 
   // delete_user() sets both is_active=False and can_login=False.
@@ -51,6 +54,17 @@ export function UserRowActions({
 
   return (
     <>
+      {/* Eye: open this person's full page (overview, access & branches, permissions) */}
+      <Button
+        variant="ghost"
+        className="h-8 w-8 p-0"
+        title="View user"
+        onClick={() => router.push(`/dashboard/users/${target.id}`)}
+      >
+        <span className="sr-only">View user</span>
+        <Eye className="h-4 w-4" />
+      </Button>
+
       <DropdownMenu>
         <DropdownMenuTrigger
           render={<Button variant="ghost" className="h-8 w-8 p-0" />}
