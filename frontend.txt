@@ -7267,7 +7267,84 @@ export function UserRowActions({
     </>
   );
 }
--> staff -> access-picker.tsx -> "use client";
+-> staff ->branch-picker.tsx ->"use client";
+
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import type { Branch } from "@/lib/branch-queries";
+
+/**
+ * Which branch(es) a new staff member will work in.
+ *
+ * - One active branch  -> nothing to choose; the backend adds them to it automatically.
+ * - Several            -> the founder ticks at least one.
+ */
+export function BranchPicker({
+  branches,
+  value,
+  onChange,
+  disabled,
+}: {
+  branches: Branch[];
+  value: string[];
+  onChange: (ids: string[]) => void;
+  disabled?: boolean;
+}) {
+  if (branches.length <= 1) {
+    const only = branches[0];
+    return (
+      <div className="rounded-md border p-3">
+        <p className="text-sm font-medium">Branch</p>
+        <p className="text-xs text-muted-foreground">
+          {only
+            ? `They will be added to ${only.name} automatically.`
+            : "No active branch available."}
+        </p>
+      </div>
+    );
+  }
+
+  const toggle = (id: string, on: boolean) =>
+    onChange(on ? [...value, id] : value.filter((v) => v !== id));
+
+  return (
+    <div className="rounded-md border p-3">
+      <p className="text-sm font-medium">Branch*</p>
+      <p className="mb-2 text-xs text-muted-foreground">
+        Choose the branch this person will work in. You can change it later under
+        Branches → Staff access.
+      </p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {branches.map((b) => (
+          <div key={b.id} className="flex items-center gap-2">
+            <Checkbox
+              id={`branch-${b.id}`}
+              checked={value.includes(b.id)}
+              onCheckedChange={(v) => toggle(b.id, !!v)}
+              disabled={disabled}
+            />
+            <Label htmlFor={`branch-${b.id}`} className="text-sm font-normal">
+              {b.name}
+              {b.isPrimary && (
+                <span className="ml-1 text-xs text-muted-foreground">
+                  (primary)
+                </span>
+              )}
+            </Label>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** True when the founder still has to pick a branch before sending the invite. */
+export const branchChoiceMissing = (branches: Branch[], value: string[]) =>
+  branches.length > 1 && value.length === 0;
+
+/** Ids to send: nothing when the backend decides (one branch), else only valid picks. */
+export const branchIdsToSend = (branches: Branch[], value: string[]) =>
+  branches.length > 1 ? value.filter((id) => branches.some((b) => b.id === id)) : null; -> access-picker.tsx -> "use client";
 
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
@@ -7849,8 +7926,8 @@ export function InvitationsTable({
   );
 }
 -> mutation.ts -> export const PROMOTE_STAFF_TO_LOGIN_MUTATION = `
-  mutation PromoteStaffToLogin($userId: ID!, $roleId: ID, $permissionCodenames: [String!]) {
-    promoteStaffToLogin(input: { userId: $userId, roleId: $roleId, permissionCodenames: $permissionCodenames }) {
+  mutation PromoteStaffToLogin($userId: ID!, $roleId: ID, $permissionCodenames: [String!], $branchIds: [ID!]) {
+    promoteStaffToLogin(input: { userId: $userId, roleId: $roleId, permissionCodenames: $permissionCodenames, branchIds: $branchIds }) {
       success
       invitation { id email roleName }
       errors { message code field }
@@ -7888,8 +7965,8 @@ export const DEMOTE_STAFF_FROM_LOGIN_MUTATION = `
 `;
 
 export const INVITE_STAFF_MUTATION = `
-  mutation InviteStaff($email: String!, $firstName: String!, $lastName: String!, $canLogin: Boolean!, $roleId: ID, $permissionCodenames: [String!]) {
-    inviteStaff(input: { email: $email, firstName: $firstName, lastName: $lastName, canLogin: $canLogin, roleId: $roleId, permissionCodenames: $permissionCodenames }) {
+  mutation InviteStaff($email: String!, $firstName: String!, $lastName: String!, $canLogin: Boolean!, $roleId: ID, $permissionCodenames: [String!], $branchIds: [ID!]) {
+    inviteStaff(input: { email: $email, firstName: $firstName, lastName: $lastName, canLogin: $canLogin, roleId: $roleId, permissionCodenames: $permissionCodenames, branchIds: $branchIds }) {
       success
       invitation { id email roleName }
       errors { message code field }
@@ -7913,7 +7990,7 @@ export const BULK_REVOKE_INVITATIONS_MUTATION = `
       success succeededIds failed { itemId reason }
     }
   }
-`; -> page.tsx -> "use client";
+`; -> page.tsx ->"use client";
 import { useEffect, useRef, useState } from "react";
 import type { PaginationState } from "@tanstack/react-table";
 import { useAuth } from "@/components/auth-provider";
@@ -7962,6 +8039,12 @@ import { toast } from "react-toastify";
 import { Loading } from "@/components/loading";
 import { PERMISSIONS_QUERY } from "../roles/query";
 import { ServerPagination } from "@/components/server-pagination";
+import { useBranch } from "@/components/branch-provider";
+import {
+  BranchPicker,
+  branchChoiceMissing,
+  branchIdsToSend,
+} from "./branch-picker";
 
 export default function StaffPage() {
   return (
@@ -8009,6 +8092,8 @@ function StaffPageContent() {
   const recordsReq = useRef(0);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [access, setAccess] = useState<AccessValue>(EMPTY_ACCESS);
+  const { branches } = useBranch();
+  const [branchIds, setBranchIds] = useState<string[]>([]);
 
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<{
@@ -8220,6 +8305,7 @@ function StaffPageContent() {
         permissionCodenames: form.canLogin
           ? Array.from(access.codenames)
           : null,
+        branchIds: form.canLogin ? branchIdsToSend(branches, branchIds) : null,   // NEW
       });
 
       if (data.inviteStaff.success) {
@@ -8241,6 +8327,7 @@ function StaffPageContent() {
         });
 
         setAccess(EMPTY_ACCESS);
+        setBranchIds([]);                                                          // NEW
       } else {
         toast.error(
           data.inviteStaff.errors?.[0]?.message ?? "Failed to add staff.",
@@ -8258,6 +8345,7 @@ function StaffPageContent() {
     !form.firstName && "first name",
     !form.email && "email",
     form.canLogin && !hasAccess(access) && "a role or at least one permission",
+    form.canLogin && branchChoiceMissing(branches, branchIds) && "a branch",       // NEW
   ].filter(Boolean) as string[];
 
   return (
@@ -8312,6 +8400,7 @@ function StaffPageContent() {
 
                     if (!canLogin) {
                       setAccess(EMPTY_ACCESS);
+                      setBranchIds([]);                                            // NEW
                     }
                   }}
                 />
@@ -8333,6 +8422,12 @@ function StaffPageContent() {
                     permissions={permissions}
                     value={access}
                     onChange={setAccess}
+                    disabled={submitting}
+                  />
+                  <BranchPicker
+                    branches={branches}
+                    value={branchIds}
+                    onChange={setBranchIds}
                     disabled={submitting}
                   />
                 </div>
@@ -8357,7 +8452,8 @@ function StaffPageContent() {
                   submitting ||
                   !form.email ||
                   !form.firstName ||
-                  (form.canLogin && !hasAccess(access))
+                  (form.canLogin && !hasAccess(access)) ||
+                  (form.canLogin && branchChoiceMissing(branches, branchIds))      // NEW
                 }
                 className="w-full sm:w-auto"
               >
@@ -8493,7 +8589,9 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from "@/components/ui/dialog";
 import { toast } from "react-toastify";
+import { useBranch } from "@/components/branch-provider";
 import { AccessPicker, EMPTY_ACCESS, hasAccess, type AccessValue } from "./access-picker";
+import { BranchPicker, branchChoiceMissing, branchIdsToSend } from "./branch-picker";
 import type { Permission } from "../roles/type";
 
 type RoleLite = { id: string; name: string; permissions: { codename: string }[] };
@@ -8506,12 +8604,16 @@ export function PromoteStaffDialog({
   permissions: Permission[];
   onDone: () => void;
 }) {
+  const { branches } = useBranch();
   const [open, setOpen] = useState(false);
   const [access, setAccess] = useState<AccessValue>(EMPTY_ACCESS);
+  const [branchIds, setBranchIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
+  const ready = hasAccess(access) && !branchChoiceMissing(branches, branchIds);
+
   const handlePromote = async () => {
-    if (!hasAccess(access) || submitting) return;
+    if (!ready || submitting) return;
     setSubmitting(true);
     try {
       const data = await gqlFetch<{
@@ -8520,12 +8622,14 @@ export function PromoteStaffDialog({
         userId,
         roleId: access.roleId, // null = direct permissions only
         permissionCodenames: Array.from(access.codenames),
+        branchIds: branchIdsToSend(branches, branchIds),
       });
 
       if (data.promoteStaffToLogin.success) {
         toast.success("Invitation sent.");
         setOpen(false);
         setAccess(EMPTY_ACCESS);
+        setBranchIds([]);
         onDone();
       } else {
         toast.error(
@@ -8555,16 +8659,23 @@ export function PromoteStaffDialog({
           onChange={setAccess}
           disabled={submitting}
         />
+        <BranchPicker
+          branches={branches}
+          value={branchIds}
+          onChange={setBranchIds}
+          disabled={submitting}
+        />
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-          <Button onClick={handlePromote} disabled={submitting || !hasAccess(access)}>
+          <Button onClick={handlePromote} disabled={submitting || !ready}>
             {submitting ? "Sending…" : "Send Invitation"}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
-} -> query.ts -> export const ROLES_QUERY = `
+}
+-> query.ts -> export const ROLES_QUERY = `
   query Roles {
     roles { id name isDefault permissions { codename } staffCount }
   }
@@ -8604,7 +8715,7 @@ export const INVITATIONS_QUERY = `
     invitations(used: $used,  limit: $limit, offset: $offset) {
       totalCount
       items {
-        id email roleName invitedByEmail used acceptedAt expiresAt isExpired createdAt
+        id email roleName branchNames invitedByEmail used acceptedAt expiresAt isExpired createdAt
       }
     }
   }
@@ -8862,7 +8973,46 @@ export function StaffMembersTable({
       </div>
     </div>
   );
-}
+}-> type.ts -> export type Invitation = {
+  id: string;
+  email: string;
+  roleName: string;
+  invitedByEmail: string;
+  used: boolean;
+  acceptedAt: string | null;
+  expiresAt: string;
+  isExpired: boolean;
+  createdAt: string;
+  branchNames: string[];
+};
+
+export type StaffMember = {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  phone: string;
+  canLogin: boolean;
+  isActive: boolean;
+  isLocked: boolean;
+  lastLogin: string | null;
+  createdAt: string;
+  roles: { id: string; name: string }[];
+  hasCustomPermissions: boolean;
+  hasFounderAccess: boolean;
+  company: { id: string; name: string } | null;
+};
+
+export type StaffMemberConnection = { items: StaffMember[]; totalCount: number };
+
+export type InvitationConnection = { items: Invitation[]; totalCount: number };
+
+export type BulkInvitationActionResult = {
+  success: boolean;
+  succeededIds: string[];
+  failed: { itemId: string; reason: string }[];
+}; ->
 -> settings -> branches -> branch-form-dialog.tsx -> "use client";
 
 import { useEffect, useState } from "react";

@@ -47,6 +47,12 @@ import { toast } from "react-toastify";
 import { Loading } from "@/components/loading";
 import { PERMISSIONS_QUERY } from "../roles/query";
 import { ServerPagination } from "@/components/server-pagination";
+import { useBranch } from "@/components/branch-provider";
+import {
+  BranchPicker,
+  branchChoiceMissing,
+  branchIdsToSend,
+} from "./branch-picker";
 
 export default function StaffPage() {
   return (
@@ -94,6 +100,8 @@ function StaffPageContent() {
   const recordsReq = useRef(0);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [access, setAccess] = useState<AccessValue>(EMPTY_ACCESS);
+  const { branches } = useBranch();
+  const [branchIds, setBranchIds] = useState<string[]>([]);
 
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<{
@@ -305,6 +313,7 @@ function StaffPageContent() {
         permissionCodenames: form.canLogin
           ? Array.from(access.codenames)
           : null,
+        branchIds: form.canLogin ? branchIdsToSend(branches, branchIds) : null,   // NEW
       });
 
       if (data.inviteStaff.success) {
@@ -326,6 +335,7 @@ function StaffPageContent() {
         });
 
         setAccess(EMPTY_ACCESS);
+        setBranchIds([]);                                                          // NEW
       } else {
         toast.error(
           data.inviteStaff.errors?.[0]?.message ?? "Failed to add staff.",
@@ -343,6 +353,7 @@ function StaffPageContent() {
     !form.firstName && "first name",
     !form.email && "email",
     form.canLogin && !hasAccess(access) && "a role or at least one permission",
+    form.canLogin && branchChoiceMissing(branches, branchIds) && "a branch",       // NEW
   ].filter(Boolean) as string[];
 
   return (
@@ -397,6 +408,7 @@ function StaffPageContent() {
 
                     if (!canLogin) {
                       setAccess(EMPTY_ACCESS);
+                      setBranchIds([]);                                            // NEW
                     }
                   }}
                 />
@@ -418,6 +430,12 @@ function StaffPageContent() {
                     permissions={permissions}
                     value={access}
                     onChange={setAccess}
+                    disabled={submitting}
+                  />
+                  <BranchPicker
+                    branches={branches}
+                    value={branchIds}
+                    onChange={setBranchIds}
                     disabled={submitting}
                   />
                 </div>
@@ -442,7 +460,8 @@ function StaffPageContent() {
                   submitting ||
                   !form.email ||
                   !form.firstName ||
-                  (form.canLogin && !hasAccess(access))
+                  (form.canLogin && !hasAccess(access)) ||
+                  (form.canLogin && branchChoiceMissing(branches, branchIds))      // NEW
                 }
                 className="w-full sm:w-auto"
               >

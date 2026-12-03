@@ -1,6 +1,6 @@
 export const PROMOTE_STAFF_TO_LOGIN_MUTATION = `
-  mutation PromoteStaffToLogin($userId: ID!, $roleId: ID, $permissionCodenames: [String!]) {
-    promoteStaffToLogin(input: { userId: $userId, roleId: $roleId, permissionCodenames: $permissionCodenames }) {
+  mutation PromoteStaffToLogin($userId: ID!, $roleId: ID, $permissionCodenames: [String!], $branchIds: [ID!]) {
+    promoteStaffToLogin(input: { userId: $userId, roleId: $roleId, permissionCodenames: $permissionCodenames, branchIds: $branchIds }) {
       success
       invitation { id email roleName }
       errors { message code field }
@@ -38,8 +38,8 @@ export const DEMOTE_STAFF_FROM_LOGIN_MUTATION = `
 `;
 
 export const INVITE_STAFF_MUTATION = `
-  mutation InviteStaff($email: String!, $firstName: String!, $lastName: String!, $canLogin: Boolean!, $roleId: ID, $permissionCodenames: [String!]) {
-    inviteStaff(input: { email: $email, firstName: $firstName, lastName: $lastName, canLogin: $canLogin, roleId: $roleId, permissionCodenames: $permissionCodenames }) {
+  mutation InviteStaff($email: String!, $firstName: String!, $lastName: String!, $canLogin: Boolean!, $roleId: ID, $permissionCodenames: [String!], $branchIds: [ID!]) {
+    inviteStaff(input: { email: $email, firstName: $firstName, lastName: $lastName, canLogin: $canLogin, roleId: $roleId, permissionCodenames: $permissionCodenames, branchIds: $branchIds }) {
       success
       invitation { id email roleName }
       errors { message code field }

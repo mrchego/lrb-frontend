@@ -38,7 +38,7 @@ export const INVITATIONS_QUERY = `
     invitations(used: $used,  limit: $limit, offset: $offset) {
       totalCount
       items {
-        id email roleName invitedByEmail used acceptedAt expiresAt isExpired createdAt
+        id email roleName branchNames invitedByEmail used acceptedAt expiresAt isExpired createdAt
       }
     }
   }

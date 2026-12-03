@@ -8,6 +8,7 @@ export type Invitation = {
   expiresAt: string;
   isExpired: boolean;
   createdAt: string;
+  branchNames: string[];
 };
 
 export type StaffMember = {
