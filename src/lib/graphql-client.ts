@@ -1,5 +1,13 @@
-import { graphqlUrl } from "./tenant";
-import { branchHeaders } from "./branch-store";
+// lib/graphql-client.ts
+//
+// Same public API as before (gqlFetch, gqlUpload, GraphQLError), now running on Apollo Client.
+// Every existing call site keeps working unchanged. New code should prefer useQuery/useMutation
+// from "@apollo/client/react" (see app/dashboard/users/page.tsx) and use toGraphQLError() to show errors.
+
+import type { FetchPolicy } from "@apollo/client";
+import { clearApolloCache, getApolloClient, refreshApolloCache } from "./apollo/client";
+import { operationKind, toDocument } from "./apollo/documents";
+import { describeError } from "./apollo/errors";
 
 export class GraphQLError extends Error {
   code?: string; field?: string; retryAfter?: number;
@@ -8,58 +16,74 @@ export class GraphQLError extends Error {
   }
 }
 
+/** Anything Apollo throws -> the GraphQLError the UI already knows how to display. */
+export function toGraphQLError(error: unknown): GraphQLError {
+  if (error instanceof GraphQLError) return error;
+  const info = describeError(error);
+  return new GraphQLError(info.message, info.code, undefined, info.retryAfter);
+}
+
+export { clearApolloCache as clearGraphQLCache, refreshApolloCache as refreshGraphQLCache };
+
+type FetchOptions = {
+  /** Queries default to "network-only" (always ask the server, like the old fetch). Use "cache-first" for data that rarely changes. */
+  fetchPolicy?: Extract<FetchPolicy, "network-only" | "cache-first" | "no-cache">;
+};
+
 export async function gqlFetch<T = any>(
   query: string,
   variables?: Record<string, any>,
+  options: FetchOptions = {},
 ): Promise<T> {
-const res = await fetch(graphqlUrl(), {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    "Apollo-Require-Preflight": "true",
-    ...branchHeaders(),
-  },
-  credentials: "include",
-  body: JSON.stringify({ query, variables }),
-});
-  const json = await res.json();
-  if (json.errors?.length) {
-    const err = json.errors[0];
-    throw new GraphQLError(err.message, err.extensions?.code, undefined, err.extensions?.retryAfter);
+  const client = getApolloClient();
+  const doc = toDocument(query);
+  try {
+    if (operationKind(doc) === "mutation") {
+      // Normal cache policy on purpose: a mutation that returns { branch { id name } } updates
+      // every mounted useQuery that shows that branch, with no manual refetch.
+      const result = await client.mutate<T>({ mutation: doc, variables });
+      return result.data as T;
+    }
+    const result = await client.query<T>({
+      query: doc,
+      variables,
+      fetchPolicy: options.fetchPolicy ?? "network-only",
+    });
+    return result.data as T;
+  } catch (e) {
+    throw toGraphQLError(e);
   }
-  return json.data as T;
 }
 
+/** Put `value` at a dotted path like "variables.input.logoLight" (copying objects along the way). */
+function setAtPath(root: Record<string, any>, path: string, value: unknown): Record<string, any> {
+  const parts = path.replace(/^variables\./, "").split(".");
+  const out = { ...root };
+  let node: Record<string, any> = out;
+  for (let i = 0; i < parts.length - 1; i++) {
+    node[parts[i]] = { ...(node[parts[i]] ?? {}) };
+    node = node[parts[i]];
+  }
+  node[parts[parts.length - 1]] = value;
+  return out;
+}
+
+/**
+ * Same call shape as before: files keyed by the variable path they replace
+ * ({ "variables.input.logoLight": file }). The file is placed into the variables and the upload
+ * link sends the GraphQL multipart request (operations + map + files) for us.
+ */
 export async function gqlUpload<T = any>(
   query: string,
   variables: Record<string, any>,
   files: Record<string, File>,
 ): Promise<T> {
-  const form = new FormData();
-  form.append("operations", JSON.stringify({ query, variables }));
-  const fileKeys = Object.keys(files);
-  const map: Record<string, string[]> = {};
-  fileKeys.forEach((key, i) => {
-    map[i] = [key];
-  });
-  form.append("map", JSON.stringify(map));
-  fileKeys.forEach((key, i) => form.append(String(i), files[key]));
-
-  const res = await fetch(graphqlUrl(), {
-    method: "POST",
-    headers: { "Apollo-Require-Preflight": "true", ...branchHeaders() },
-    credentials: "include",
-    body: form,
-  });
-
-  const json = await res.json();
-  if (json.errors?.length) {
-    const err = json.errors[0];
-    throw new GraphQLError(err.message, err.extensions?.code, undefined, err.extensions?.retryAfter);
+  let withFiles = variables;
+  for (const [path, file] of Object.entries(files)) {
+    withFiles = setAtPath(withFiles, path, file);
   }
-  return json.data as T;
+  return gqlFetch<T>(query, withFiles);
 }
-
 
 
 // Understanding gqlFetch and gqlUpload

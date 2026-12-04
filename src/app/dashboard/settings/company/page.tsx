@@ -11,7 +11,7 @@ import {
   Company,
   CompanySettings,
 } from "@/components/company-provider";
-import { gqlFetch, gqlUpload, GraphQLError } from "@/lib/graphql-client";
+import { gqlFetch, gqlUpload, GraphQLError, refreshGraphQLCache } from "@/lib/graphql-client";
 import {
   UPDATE_COMPANY_MUTATION,
   UPDATE_COMPANY_SETTINGS_MUTATION,
@@ -29,10 +29,8 @@ import { PhoneInput } from "@/components/phone-input";
 import { checkPhone } from "@/lib/phone";
 import { SearchableSelect } from "@/components/searchable-select";
 import { useConfirm } from "@/components/confirm-provider";
-import { useSWRConfig } from "swr";
 import { AppearanceEditor, type AppearanceValue } from "@/components/appearance-editor";
 import { applyTheme, isDefaultAppearance } from "@/lib/theme-engine";
-import { BusinessProfileForm } from "@/components/business-profile-form";
 
 type CompanySettingsEditable = Omit<CompanySettings, "id">;
 
@@ -60,7 +58,6 @@ export default function CompanySettingsPage() {
   return (
     <div className="mx-auto max-w-2xl py-12 px-4 space-y-12">
       <CompanyProfileForm company={company} onSaved={setCompany} />
-      <BusinessProfileForm />
       <CompanyPreferencesForm
         settings={settings}
         onSaved={(s) => {
@@ -459,7 +456,6 @@ function CompanyPreferencesForm({
   const [currencies, setCurrencies] = useState<CurrencyInfo[]>([]);
 
   const confirm = useConfirm();
-  const { mutate: swrMutate } = useSWRConfig();
 
   const [hasMoneyData, setHasMoneyData] = useState(false);
   const [rate, setRate] = useState("");
@@ -555,8 +551,8 @@ const handleAppearanceChange = ({ brandColor, appearance }: AppearanceValue) => 
         if (needsRate) {
           setRate("");
 
-          // Revalidate all SWR cache entries so converted amounts refresh.
-          await swrMutate(() => true);
+          // Wipe cached results and reload everything on screen so converted amounts refresh.
+          await refreshGraphQLCache();
         }
       } else {
         toast.error(

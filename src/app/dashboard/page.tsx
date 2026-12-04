@@ -1,8 +1,7 @@
 "use client";
 
-import useSWR from "swr";
+import { useQuery } from "@apollo/client/react";
 import { useAuth } from "@/components/auth-provider";
-import { gqlFetch } from "@/lib/graphql-client";
 import { DASHBOARD_QUERY } from "./query";
 import { DashboardData } from "./type";
 import { SummaryAreaChart } from "./summary-area-chart";
@@ -10,15 +9,20 @@ import { SummaryCard } from "./summary-cards";
 import { Loading } from "@/components/loading";
 import { useCompanyMoney } from "@/lib/use-company-money";
 import { chartColor } from "@/lib/chart-theme";
+import { toDocument } from "@/lib/apollo/documents";
+
+// Parsed once at module load: a stable reference keeps useQuery from re-running every render.
+const DASHBOARD_DOC = toDocument(DASHBOARD_QUERY);
 
 export default function DashboardHome() {
   const { user, hasPermission, loading: authLoading } = useAuth();
   const { formatMoney } = useCompanyMoney();
-  const { data, isLoading, error } = useSWR<{ dashboard: DashboardData }>(
-    user ? "dashboard" : null,
-    () => gqlFetch<{ dashboard: DashboardData }>(DASHBOARD_QUERY),
-    { revalidateOnFocus: false },
-  );
+  // `skip` is the Apollo equivalent of SWR's null key: no request until the user is known.
+  const { data, loading, error } = useQuery<{ dashboard: DashboardData }>(DASHBOARD_DOC, {
+    skip: !user,
+  });
+  // Only "loading" while there is nothing to show yet (cached stats render immediately).
+  const isLoading = loading && !data;
 
   if (authLoading || isLoading) {
     return <Loading/>;

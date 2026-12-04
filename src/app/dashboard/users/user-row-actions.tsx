@@ -55,26 +55,29 @@ export function UserRowActions({
   return (
     <>
       {/* Eye: open this person's full page (overview, access & branches, permissions) */}
+      {/* 40px tap target on phones (32px from sm up); icon grows with it. */}
       <Button
         variant="ghost"
-        className="h-8 w-8 p-0"
+        className="h-10 w-10 p-0 sm:h-8 sm:w-8"
         title="View user"
         onClick={() => router.push(`/dashboard/users/${target.id}`)}
       >
         <span className="sr-only">View user</span>
-        <Eye className="h-4 w-4" />
+        <Eye className="h-5 w-5 sm:h-4 sm:w-4" />
       </Button>
 
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={<Button variant="ghost" className="h-8 w-8 p-0" />}
+          render={
+            <Button variant="ghost" className="h-10 w-10 p-0 sm:h-8 sm:w-8" />
+          }
         >
           <>
             <span className="sr-only">Open menu</span>
-            <MoreHorizontal className="h-4 w-4" />
+            <MoreHorizontal className="h-5 w-5 sm:h-4 sm:w-4" />
           </>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuContent align="end" className="w-52 max-w-[calc(100vw-1rem)]">
           <div className="px-2 py-1.5 text-sm font-semibold">Actions</div>
           <DropdownMenuSeparator />
 

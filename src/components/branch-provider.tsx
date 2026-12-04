@@ -11,10 +11,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useSWRConfig } from "swr";
 
 import { useAuth } from "@/components/auth-provider";
-import { gqlFetch } from "@/lib/graphql-client";
+import { gqlFetch, clearGraphQLCache } from "@/lib/graphql-client";
 import { getActiveBranchId, setActiveBranchId } from "@/lib/branch-store";
 import { MY_BRANCHES_QUERY, type Branch } from "@/lib/branch-queries";
 import { Loading } from "@/components/loading";
@@ -37,12 +36,11 @@ const BranchContext = createContext<BranchContextValue | null>(null);
  * - Loads the branches this user may enter and picks the active one (last choice if it is
  *   still allowed, otherwise the first = the primary branch).
  * - Children render only after the choice is made, so no request ever goes out without it.
- * - Switching branch remounts everything below (key) and clears the SWR cache, so a page can
+ * - Switching branch remounts everything below (key) and clears the Apollo cache, so a page can
  *   never keep showing the previous branch's rows.
  */
 export function BranchProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const { mutate } = useSWRConfig();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -79,10 +77,10 @@ export function BranchProvider({ children }: { children: ReactNode }) {
     (id: string) => {
       if (id === activeId || !branches.some((b) => b.id === id)) return;
       setActiveBranchId(id); // header is updated BEFORE anything refetches
-      setActiveId(id);
-      void mutate(() => true, undefined, { revalidate: true });
+      // Clear BEFORE the remount, so the new tree can never read the previous branch's rows.
+      void clearGraphQLCache().finally(() => setActiveId(id));
     },
-    [activeId, branches, mutate],
+    [activeId, branches],
   );
 
   const value = useMemo<BranchContextValue>(

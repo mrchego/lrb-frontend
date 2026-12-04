@@ -1,11 +1,12 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
+import { useQuery } from "@apollo/client/react";
 import type { PaginationState } from "@tanstack/react-table";
 import { useAuth } from "@/components/auth-provider";
 import { RequireAuth } from "@/components/require-auth";
-import { gqlFetch } from "@/lib/graphql-client";
+import { toGraphQLError } from "@/lib/graphql-client";
+import { toDocument } from "@/lib/apollo/documents";
 import { PRODUCTS_QUERY } from "./query";
 import type { ProductConnection } from "./type";
 import { getProductColumns } from "./columns";
@@ -13,6 +14,9 @@ import { ProductDataTable } from "./data-table";
 import { useCompanyMoney } from "@/lib/use-company-money";
 
 export type CreatedRange = { start?: string; end?: string };
+
+// Parsed once at module load: a stable reference keeps useQuery from re-running every render.
+const PRODUCTS_DOC = toDocument(PRODUCTS_QUERY);
 
 export default function ProductsPage() {
   return (
@@ -42,18 +46,27 @@ function ProductsPageContent() {
       ? { start: createdRange.start ?? null, end: createdRange.end ?? null }
       : null;
 
-  const { data, error, isLoading, mutate } = useSWR<{ products: ProductConnection }>(
-    canView ? ["products", isActive, search, createdRange.start ?? "",  createdRange.end ?? "", pagination.pageIndex, pagination.pageSize] : null,
-    () =>
-      gqlFetch<{ products: ProductConnection }>(PRODUCTS_QUERY, {
+  // Hooks must run on every render, so this (and useCompanyMoney below) sit ABOVE the early
+  // returns. `skip` is the Apollo equivalent of SWR's null key: no request without permission.
+  const { data, previousData, error, loading, refetch } = useQuery<{ products: ProductConnection }>(
+    PRODUCTS_DOC,
+    {
+      variables: {
         isActive,
         search: search || undefined,
         created: createdVar,
         limit: pagination.pageSize,
         offset: pagination.pageIndex * pagination.pageSize,
-      }),
-    { revalidateOnFocus: false, keepPreviousData: true },
+      },
+      skip: !canView,
+    },
   );
+  // previousData replaces SWR's keepPreviousData: keep showing the last page while the next loads.
+  const current = data ?? previousData;
+  const reload = () => {
+    refetch().catch(() => undefined);
+  };
+  const { formatMoney } = useCompanyMoney();
 
   if (!canView) {
     return (
@@ -66,13 +79,12 @@ function ProductsPageContent() {
   if (error) {
     return (
       <div className="p-8 text-sm text-red-600">
-        Failed to load products. {error instanceof Error ? error.message : ""}
+        Failed to load products. {toGraphQLError(error).message}
       </div>
     );
   }
 
-  const { formatMoney } = useCompanyMoney();
-  const columns = getProductColumns(() => mutate(), canSelect, formatMoney);
+  const columns = getProductColumns(reload, canSelect, formatMoney);
 
   return (
     <div>
@@ -84,9 +96,9 @@ function ProductsPageContent() {
 </div>
       <ProductDataTable
         columns={columns}
-        data={data?.products.items ?? []}
-        totalCount={data?.products.totalCount ?? 0}
-        isLoading={isLoading}
+        data={current?.products.items ?? []}
+        totalCount={current?.products.totalCount ?? 0}
+        isLoading={loading && !current}
         statusFilter={statusFilter}
         onStatusFilterChange={(v) => {
           setStatusFilter(v);
@@ -104,7 +116,7 @@ function ProductsPageContent() {
         }}
         pagination={pagination}
         onPaginationChange={setPagination}
-        onChanged={() => mutate()}
+        onChanged={reload}
       />
     </div>
   );

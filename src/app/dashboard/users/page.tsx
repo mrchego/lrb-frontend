@@ -1,17 +1,21 @@
 "use client";
 
-import useSWR from "swr";
 import { useState } from "react";
+import { useQuery } from "@apollo/client/react";
 import type { PaginationState } from "@tanstack/react-table";
 import { useAuth } from "@/components/auth-provider";
 import { RequireSuperuser } from "@/components/require-superuser";
-import { gqlFetch } from "@/lib/graphql-client";
+import { toGraphQLError } from "@/lib/graphql-client";
+import { toDocument } from "@/lib/apollo/documents";
 import { getUserColumns } from "./columns";
 import { UserDataTable } from "./data-table";
 import { UserConnection } from "./type";
 import { USERS_QUERY } from "./query";
 
 export type CreatedRange = { start?: string; end?: string };
+
+// Parsed once, at module load: a stable reference keeps useQuery from re-running every render.
+const USERS_DOC = toDocument(USERS_QUERY);
 
 export default function UsersPage() {
   return (
@@ -41,27 +45,35 @@ function UsersPageContent() {
       ? { start: createdRange.start ?? null, end: createdRange.end ?? null }
       : null;
 
-  const { data, error, isLoading, mutate } = useSWR<{ users: UserConnection }>(
-    ["users", isActive, search, createdRange.start ?? "", createdRange.end ?? "", pagination.pageIndex, pagination.pageSize],
-    () =>
-      gqlFetch<{ users: UserConnection }>(USERS_QUERY, {
+  // Each distinct set of variables is cached on its own, so going back to a page you already
+  // visited is instant. `previousData` replaces SWR's keepPreviousData: the table keeps showing
+  // the last page while the next one loads.
+  const { data, previousData, error, loading, refetch } = useQuery<{ users: UserConnection }>(
+    USERS_DOC,
+    {
+      variables: {
         isActive,
         search: search || undefined,
         created: createdVar,
         limit: pagination.pageSize,
         offset: pagination.pageIndex * pagination.pageSize,
-      }),
-    { revalidateOnFocus: false, keepPreviousData: true },
+      },
+    },
   );
+
+  const current = data ?? previousData;
+  const reload = () => {
+    refetch().catch(() => undefined); // failures surface through `error`
+  };
 
   if (!user) return null;
 
-  const columns = getUserColumns(user.id, () => mutate());
+  const columns = getUserColumns(user.id, reload);
 
   if (error) {
     return (
       <div className="p-8 text-sm text-red-600">
-        Failed to load users. {error instanceof Error ? error.message : ""}
+        Failed to load users. {toGraphQLError(error).message}
       </div>
     );
   }
@@ -76,9 +88,9 @@ function UsersPageContent() {
       </div>
       <UserDataTable
         columns={columns}
-        data={data?.users.items ?? []}
-        totalCount={data?.users.totalCount ?? 0}
-        isLoading={isLoading}
+        data={current?.users.items ?? []}
+        totalCount={current?.users.totalCount ?? 0}
+        isLoading={loading && !current}
         statusFilter={statusFilter}
         onStatusFilterChange={(v) => {
           setStatusFilter(v);
@@ -96,7 +108,7 @@ function UsersPageContent() {
         }}
         pagination={pagination}
         onPaginationChange={setPagination}
-        onBulkActionDone={() => mutate()}
+        onBulkActionDone={reload}
       />
     </div>
   );

@@ -8,6 +8,7 @@ import { type DataTableFeatures } from "./data-table-features";
 import { ManagedUser } from "./type";
 import { UserRowActions } from "./user-row-actions";
 import { UserAvatar } from "./user-avatar";
+import { UserStatusBadge } from "./user-badges";
 
 const columnHelper = createColumnHelper<DataTableFeatures, ManagedUser>();
 
@@ -31,6 +32,7 @@ export function getUserColumns(currentUserId: string, mutateUsers: () => void) {
       ),
       enableSorting: false,
       enableHiding: false,
+      meta: { className: "w-10" },
     }),
     columnHelper.accessor("email", {
       header: ({ column }) => (
@@ -46,15 +48,27 @@ export function getUserColumns(currentUserId: string, mutateUsers: () => void) {
         const u = row.original;
         return (
           <div className="flex items-center gap-3 min-w-0">
+            {/* UserAvatar is already shrink-0, so a long email can't squash it into an oval */}
             <UserAvatar user={u} className="h-8 w-8" />
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium">{u.email}</p>
-              {/* the Name column is hidden below sm, so show it here instead */}
-              {u.fullName && (
-                <p className="truncate text-xs text-muted-foreground sm:hidden">
-                  {u.fullName}
-                </p>
-              )}
+              {/* A table cell grows to fit its content, so `truncate` only works together with
+                  a width cap. Tighter on phones, roomier as the screen grows. */}
+              <p
+                className="max-w-[8rem] truncate text-sm font-medium min-[400px]:max-w-[10rem] sm:max-w-[12rem] xl:max-w-[18rem]"
+                title={u.email}
+              >
+                {u.email}
+              </p>
+              {/* Phones only: the Name and Status columns are hidden below sm, so they move
+                  here. That frees about 80px for the email without losing either one. */}
+              <div className="mt-1 flex flex-col items-start gap-1 sm:hidden">
+                {u.fullName && (
+                  <p className="max-w-full truncate text-xs text-muted-foreground">
+                    {u.fullName}
+                  </p>
+                )}
+                <UserStatusBadge user={u} />
+              </div>
             </div>
           </div>
         );
@@ -126,7 +140,8 @@ export function getUserColumns(currentUserId: string, mutateUsers: () => void) {
           </Badge>
         );
       },
-      // stays visible — status is the other thing people scan a user list for
+      // Below sm the badge is shown inside the user cell instead (see the email column).
+      meta: { className: "hidden sm:table-cell" },
     }),
     {
       accessorKey: "createdAt",
@@ -158,10 +173,11 @@ export function getUserColumns(currentUserId: string, mutateUsers: () => void) {
         </div>
       ),
       enableHiding: false,
+      // w-px + nowrap = "as narrow as the buttons need": the eye and the menu always sit side by side
+      meta: { className: "w-px whitespace-nowrap" },
     }),
   ]);
 }
-
 // The easiest way to understand this is to answer two questions:
 
 // What is columnHelper.display() doing in this code?

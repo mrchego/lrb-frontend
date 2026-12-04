@@ -24,15 +24,27 @@ export function CompanyClock() {
       : `Not synced yet: showing this device's clock · ${t.timeZone}`;
 
   return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground" title={title}>
+    // shrink-0: the clock keeps its width; the company name next to it is what truncates.
+    <div
+      className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground"
+      title={title}
+    >
       <span
         aria-hidden
         className={`h-2 w-2 rounded-full ${healthy ? "bg-green-500" : "bg-amber-500"}`}
       />
-      <span className="tabular-nums text-foreground">
+      {/*
+        Below `lg` (phones, tablets, and laptops where the sidebar takes a big share of the
+        width): time only, "14:32". From `lg` up: full "04/12/2026 14:32:05".
+        Hidden elements are removed from the accessibility tree, so screen readers hear only one.
+      */}
+      <span className="tabular-nums text-foreground lg:hidden">
+        {t.formatTime(current)}
+      </span>
+      <span className="hidden tabular-nums text-foreground lg:inline">
         {t.formatDate(current)} {t.formatTime(current, true)}
       </span>
-      <span className="hidden sm:inline">{zoneLabel(t.timeZone, current)}</span>
+      <span className="hidden lg:inline">{zoneLabel(t.timeZone, current)}</span>
     </div>
   );
 }

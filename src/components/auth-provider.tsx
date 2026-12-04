@@ -1,5 +1,5 @@
 "use client";
-import { gqlFetch } from "@/lib/graphql-client";
+import { gqlFetch, clearGraphQLCache } from "@/lib/graphql-client";
 import { LOGIN_MUTATION, LOGOUT_MUTATION } from "@/lib/mutation";
 import {  EFFECTIVE_PERMISSION_QUERY, ME_QUERY } from "@/lib/queries";
 import {
@@ -9,7 +9,6 @@ import {
   useEffect,
   useState,
 } from "react";
- import { useSWRConfig } from "swr";
 
 type ImageRef = { url: string; name: string } | null;
 
@@ -45,8 +44,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-   const { mutate: swrMutate } = useSWRConfig();
-   const clearCache = () => swrMutate(() => true, undefined, { revalidate: false });
+  // Login/logout change what every query returns, so drop all cached results.
+  const clearCache = () => clearGraphQLCache();
 
   const fetchPermissions = async (userId: string) => {
     try {
@@ -137,8 +136,6 @@ export function useAuth() {
   if (!ctx) throw new Error("useAuth must be used within AuthProvider");
   return ctx;
 }
-
-
 
 // type ImageRef
 
@@ -1785,7 +1782,7 @@ export function useAuth() {
 // ?	optional
 // .	access something inside/on something
 // ?.	safely access something if it exists
-// `	
+// `
 // !	NOT
 // !!	convert to boolean
 // < >	generic type information

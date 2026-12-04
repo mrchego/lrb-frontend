@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
+import { AppApolloProvider } from "@/components/apollo-provider";
 import { AuthProvider } from "@/components/auth-provider";
 import { ConfirmProvider } from "@/components/confirm-provider";
 import { Toasts } from "@/components/toasts";
@@ -35,7 +36,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           enableSystem
           disableTransitionOnChange
         >
-          <AuthProvider><ConfirmProvider>{children}</ConfirmProvider></AuthProvider>
+          <AppApolloProvider>
+            <AuthProvider>
+              <ConfirmProvider>{children}</ConfirmProvider>
+            </AuthProvider>
+          </AppApolloProvider>
           <Toasts />
         </ThemeProvider>
       </body>

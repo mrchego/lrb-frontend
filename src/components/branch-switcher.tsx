@@ -24,23 +24,42 @@ export function BranchSwitcher() {
   if (!activeBranch) return null;
 
   // One branch and nothing to manage: just show its name, no menu.
+  // On phones only the icon shows (the name needs room the navbar doesn't have there);
+  // aria-label/title keep the name available to screen readers and on long-press/hover.
   if (branches.length < 2 && !user?.hasFounderAccess) {
     return (
-      <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+      <span
+        className="flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground"
+        aria-label={`Branch: ${activeBranch.name}`}
+        title={activeBranch.name}
+      >
         <Store className="h-4 w-4" />
-        {activeBranch.name}
+        <span className="hidden max-w-[7rem] truncate sm:inline lg:max-w-[10rem]">
+          {activeBranch.name}
+        </span>
       </span>
     );
   }
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-sm outline-none hover:bg-accent">
+      <DropdownMenuTrigger
+        aria-label={`Branch: ${activeBranch.name}. Switch branch`}
+        title={activeBranch.name}
+        className="flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-sm outline-none hover:bg-accent sm:px-2.5"
+      >
         <Store className="h-4 w-4" />
-        <span className="max-w-[10rem] truncate">{activeBranch.name}</span>
+        {/* Name appears from `sm` up; phones get the icon + chevron only. */}
+        <span className="hidden max-w-[7rem] truncate sm:inline lg:max-w-[10rem]">
+          {activeBranch.name}
+        </span>
         <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
+      {/* Never wider than the screen minus a small margin. */}
+      <DropdownMenuContent
+        align="start"
+        className="w-64 max-w-[calc(100vw-1rem)]"
+      >
         <DropdownMenuGroup>
           <DropdownMenuLabel>Switch branch</DropdownMenuLabel>
           {branches.map((b) => (
