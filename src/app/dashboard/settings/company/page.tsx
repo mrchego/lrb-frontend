@@ -2,6 +2,9 @@
 "use client";
 
 import { useState, useEffect, useId, useMemo, useRef } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { type SelectItem } from "@/components/searchable-select";
 import { zoneLabel } from "@/lib/time";
 
@@ -11,7 +14,12 @@ import {
   Company,
   CompanySettings,
 } from "@/components/company-provider";
-import { gqlFetch, gqlUpload, GraphQLError, refreshGraphQLCache } from "@/lib/graphql-client";
+import {
+  gqlFetch,
+  gqlUpload,
+  GraphQLError,
+  refreshGraphQLCache,
+} from "@/lib/graphql-client";
 import {
   UPDATE_COMPANY_MUTATION,
   UPDATE_COMPANY_SETTINGS_MUTATION,
@@ -20,17 +28,27 @@ import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Field } from "@/components/form-field";
 import { resolveMediaUrl } from "@/lib/media";
 import { Loading } from "@/components/loading";
 import { toast } from "react-toastify";
 import { TIMEZONE_CHOICES_QUERY, CURRENCY_SETUP_QUERY } from "./query";
 import { formatMoney, type CurrencyInfo } from "@/lib/money";
 import { PhoneInput } from "@/components/phone-input";
-import { checkPhone } from "@/lib/phone";
 import { SearchableSelect } from "@/components/searchable-select";
 import { useConfirm } from "@/components/confirm-provider";
-import { AppearanceEditor, type AppearanceValue } from "@/components/appearance-editor";
+import {
+  AppearanceEditor,
+  type AppearanceValue,
+} from "@/components/appearance-editor";
 import { applyTheme, isDefaultAppearance } from "@/lib/theme-engine";
+import {
+  emailField,
+  fileField,
+  phoneField,
+  requiredText,
+} from "@/lib/forms/schemas";
+import { applyServerErrors } from "@/lib/forms/server-errors";
 
 type CompanySettingsEditable = Omit<CompanySettings, "id">;
 
@@ -69,6 +87,22 @@ export default function CompanySettingsPage() {
   );
 }
 
+// =====================================================================================
+// Company profile
+// =====================================================================================
+
+const profileSchema = z.object({
+  name: requiredText("Company name"),
+  email: emailField("Company email"),
+  phone: phoneField(),
+  country: requiredText("Country", 100),
+  city: requiredText("City", 100),
+  address: requiredText("Address"),
+  logoLight: fileField, // File | null, only set when the user picks a NEW file
+  logoDark: fileField,
+});
+type ProfileValues = z.infer<typeof profileSchema>;
+
 function CompanyProfileForm({
   company,
   onSaved,
@@ -76,34 +110,44 @@ function CompanyProfileForm({
   company: Company;
   onSaved: (c: Company) => void;
 }) {
-  const [form, setForm] = useState({
-    name: company.name,
-    email: company.email,
-    phone: company.phone,
-    country: company.country,
-    city: company.city,
-    address: company.address,
+  const form = useForm<ProfileValues>({
+    resolver: zodResolver(profileSchema),
+    defaultValues: {
+      name: company.name,
+      email: company.email,
+      phone: company.phone,
+      country: company.country,
+      city: company.city,
+      address: company.address,
+      logoLight: null,
+      logoDark: null,
+    },
   });
-  const [logoLight, setLogoLight] = useState<File | null>(null);
-  const [logoDark, setLogoDark] = useState<File | null>(null);
+  const {
+    register,
+    control,
+    handleSubmit,
+    setValue,
+    formState: { errors, isSubmitting },
+  } = form;
+
+  // Previews are display-only state, so they stay outside the form.
   const [logoLightPreview, setLogoLightPreview] = useState<string | null>(null);
   const [logoDarkPreview, setLogoDarkPreview] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const update =
-    (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
-      setForm((f) => ({ ...f, [key]: e.target.value }));
+  // Refs so we can clear the native file inputs after a successful save.
+  const logoLightInput = useRef<HTMLInputElement>(null);
+  const logoDarkInput = useRef<HTMLInputElement>(null);
 
-  // Local preview of a picked-but-not-yet-saved file, using an object URL.
   // Local preview of a picked-but-not-yet-saved file, using an object URL.
   const handleFileChange =
     (
-      setFile: React.Dispatch<React.SetStateAction<File | null>>,
+      field: "logoLight" | "logoDark",
       setPreview: React.Dispatch<React.SetStateAction<string | null>>,
     ) =>
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0] ?? null;
-      setFile(file);
+      setValue(field, file, { shouldValidate: true, shouldDirty: true });
       setPreview((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return file ? URL.createObjectURL(file) : null;
@@ -118,16 +162,8 @@ function CompanyProfileForm({
     };
   }, [logoLightPreview, logoDarkPreview]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const phoneCheck = checkPhone(form.phone);
-    if (!phoneCheck.ok) {
-      toast.error(phoneCheck.message);
-      return;
-    }
-    setSubmitting(true);
-
-    const variables: any = { input: { ...form } };
+  const onSubmit = async ({ logoLight, logoDark, ...text }: ProfileValues) => {
+    const variables: any = { input: { ...text } };
     const files: Record<string, File> = {};
     if (logoLight) {
       variables.input.logoLight = null;
@@ -138,28 +174,26 @@ function CompanyProfileForm({
       files["variables.input.logoDark"] = logoDark;
     }
 
+    type Result = {
+      updateCompany: {
+        success: boolean;
+        company: Company;
+        errors: { message: string; field?: string }[];
+      };
+    };
+
     try {
       const data = Object.keys(files).length
-        ? await gqlUpload<{
-            updateCompany: {
-              success: boolean;
-              company: Company;
-              errors: any[];
-            };
-          }>(UPDATE_COMPANY_MUTATION, variables, files)
-        : await gqlFetch<{
-            updateCompany: {
-              success: boolean;
-              company: Company;
-              errors: any[];
-            };
-          }>(UPDATE_COMPANY_MUTATION, variables);
+        ? await gqlUpload<Result>(UPDATE_COMPANY_MUTATION, variables, files)
+        : await gqlFetch<Result>(UPDATE_COMPANY_MUTATION, variables);
 
       if (data.updateCompany.success) {
         toast.success("Company profile updated.");
         onSaved(data.updateCompany.company);
-        setLogoLight(null);
-        setLogoDark(null);
+        setValue("logoLight", null);
+        setValue("logoDark", null);
+        if (logoLightInput.current) logoLightInput.current.value = "";
+        if (logoDarkInput.current) logoDarkInput.current.value = "";
         if (logoLightPreview) {
           URL.revokeObjectURL(logoLightPreview);
           setLogoLightPreview(null);
@@ -169,65 +203,85 @@ function CompanyProfileForm({
           setLogoDarkPreview(null);
         }
       } else {
-        toast.error(
-          data.updateCompany.errors?.[0]?.message ??
-            "Could not update company.",
+        const general = applyServerErrors(
+          form,
+          data.updateCompany.errors,
+          "Could not update company.",
         );
+        if (general) toast.error(general);
       }
     } catch (err) {
       toast.error(
         err instanceof GraphQLError ? err.message : "Something went wrong.",
       );
-    } finally {
-      setSubmitting(false);
     }
   };
+
   return (
     <section>
       <h2 className="text-lg font-semibold mb-4">Company profile</h2>
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <Label>Company name</Label>
-          <Input value={form.name} onChange={update("name")} required />
-        </div>
-        <div>
-          <Label>Company email</Label>
-          <Input
-            type="email"
-            value={form.email}
-            onChange={update("email")}
-            required
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        noValidate
+        className="space-y-4"
+      >
+        <Field label="Company name" htmlFor="c-name" error={errors.name?.message}>
+          <Input id="c-name" {...register("name")} />
+        </Field>
+        <Field
+          label="Company email"
+          htmlFor="c-email"
+          error={errors.email?.message}
+        >
+          <Input id="c-email" type="email" {...register("email")} />
+        </Field>
+        <Field label="Phone">
+          <Controller
+            control={control}
+            name="phone"
+            render={({ field, fieldState }) => (
+              <PhoneInput
+                value={field.value}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                error={fieldState.error?.message}
+                inspect
+              />
+            )}
           />
-        </div>
-        <div>
-          <Label>Phone</Label>
-          <PhoneInput
-            value={form.phone}
-            onChange={(phone) => setForm((f) => ({ ...f, phone }))}
-            inspect
-          />
-        </div>
+        </Field>
         <div className="grid grid-cols-2 gap-4">
-          <div>
-            <Label>Country</Label>
-            <Input value={form.country} onChange={update("country")} required />
-          </div>
-          <div>
-            <Label>City</Label>
-            <Input value={form.city} onChange={update("city")} required />
-          </div>
+          <Field
+            label="Country"
+            htmlFor="c-country"
+            error={errors.country?.message}
+          >
+            <Input id="c-country" {...register("country")} />
+          </Field>
+          <Field label="City" htmlFor="c-city" error={errors.city?.message}>
+            <Input id="c-city" {...register("city")} />
+          </Field>
         </div>
-        <div>
-          <Label>Address</Label>
-          <Input value={form.address} onChange={update("address")} required />
-        </div>
+        <Field
+          label="Address"
+          htmlFor="c-address"
+          error={errors.address?.message}
+        >
+          <Input id="c-address" {...register("address")} />
+        </Field>
         <div className="grid grid-cols-2 gap-4">
-          <div>
-            <Label>Logo (light)</Label>
+          <Field
+            label="Logo (light)"
+            htmlFor="c-logo-light"
+            error={errors.logoLight?.message}
+          >
+            {/* File inputs can't be "controlled", so we read the file in onChange and setValue it. */}
             <Input
+              id="c-logo-light"
+              ref={logoLightInput}
               type="file"
               accept="image/*"
-              onChange={handleFileChange(setLogoLight, setLogoLightPreview)}
+              onChange={handleFileChange("logoLight", setLogoLightPreview)}
             />
             {/* preview of a newly picked file takes priority over the saved logo */}
             {(logoLightPreview || company.logoLight) && (
@@ -239,13 +293,18 @@ function CompanyProfileForm({
                 className="h-10 mt-2 rounded border object-contain"
               />
             )}
-          </div>
-          <div>
-            <Label>Logo (dark)</Label>
+          </Field>
+          <Field
+            label="Logo (dark)"
+            htmlFor="c-logo-dark"
+            error={errors.logoDark?.message}
+          >
             <Input
+              id="c-logo-dark"
+              ref={logoDarkInput}
               type="file"
               accept="image/*"
-              onChange={handleFileChange(setLogoDark, setLogoDarkPreview)}
+              onChange={handleFileChange("logoDark", setLogoDarkPreview)}
             />
             {(logoDarkPreview || company.logoDark) && (
               <img
@@ -254,10 +313,10 @@ function CompanyProfileForm({
                 className="h-10 mt-2 rounded border object-contain bg-neutral-800"
               />
             )}
-          </div>
+          </Field>
         </div>
-        <Button type="submit" disabled={submitting}>
-          {submitting ? "Saving…" : "Save profile"}
+        <Button type="submit" disabled={isSubmitting}>
+          {isSubmitting ? "Saving…" : "Save profile"}
         </Button>
       </form>
     </section>
@@ -426,6 +485,42 @@ const THEME_LABELS: Record<string, string> = {
   dark: "Dark",
 };
 
+// =====================================================================================
+// Preferences
+// =====================================================================================
+
+// A factory, because "is an exchange rate required?" depends on data that loads AFTER mount
+// (the saved currency and whether money data exists).
+//
+// Deliberately NOT validated here: timezone/language/date format/theme/brandColor/appearance.
+// They have no typed input (pickers only), so the server is the authority for those.
+const makePreferencesSchema = (ctx: {
+  savedCurrency: string;
+  hasMoneyData: boolean;
+}) =>
+  z
+    .object({
+      timezone: z.string(),
+      currency: z.string(),
+      language: z.string(),
+      dateFormat: z.string(),
+      theme: z.string(),
+      brandColor: z.string(),
+      appearance: z.custom<CompanySettingsEditable["appearance"]>(),
+      exchangeRate: z.string(),
+    })
+    .superRefine((v, c) => {
+      const needsRate = v.currency !== ctx.savedCurrency && ctx.hasMoneyData;
+      if (needsRate && !(Number(v.exchangeRate) > 0)) {
+        c.addIssue({
+          code: "custom",
+          path: ["exchangeRate"],
+          message: "Enter the exchange rate to convert your existing amounts.",
+        });
+      }
+    });
+type PreferencesValues = z.infer<ReturnType<typeof makePreferencesSchema>>;
+
 function CompanyPreferencesForm({
   settings,
   onSaved,
@@ -433,13 +528,43 @@ function CompanyPreferencesForm({
   settings: CompanySettings;
   onSaved: (s: CompanySettings) => void;
 }) {
-  const { id, ...editable } = settings;
-  const [form, setForm] = useState<CompanySettingsEditable>(editable);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const { id: _settingsId, ...editable } = settings;
   const { theme, setTheme } = useTheme();
-  const [zones, setZones] = useState<string[]>([form.timezone]);
+  const confirm = useConfirm();
+
+  const [zones, setZones] = useState<string[]>([settings.timezone]);
+  const [currencies, setCurrencies] = useState<CurrencyInfo[]>([]);
+  const [hasMoneyData, setHasMoneyData] = useState(false);
+
+  // Rebuilt when hasMoneyData arrives; react-hook-form reads the latest resolver each render.
+  const resolver = useMemo(
+    () =>
+      zodResolver(
+        makePreferencesSchema({
+          savedCurrency: settings.currency,
+          hasMoneyData,
+        }),
+      ),
+    [settings.currency, hasMoneyData],
+  );
+
+  const form = useForm<PreferencesValues>({
+    resolver,
+    defaultValues: { ...editable, exchangeRate: "" },
+  });
+  const {
+    control,
+    handleSubmit,
+    setValue,
+    reset,
+    getValues,
+    formState: { errors, isSubmitting },
+  } = form;
+
+  const values = useWatch({ control }) as PreferencesValues;
+  const currencyChanged = values.currency !== settings.currency;
+  const needsRate = currencyChanged && hasMoneyData;
+
   useEffect(() => {
     gqlFetch<{ timezoneChoices: string[] }>(TIMEZONE_CHOICES_QUERY)
       .then((d) => setZones(d.timezoneChoices))
@@ -453,15 +578,6 @@ function CompanyPreferencesForm({
       });
   }, []);
 
-  const [currencies, setCurrencies] = useState<CurrencyInfo[]>([]);
-
-  const confirm = useConfirm();
-
-  const [hasMoneyData, setHasMoneyData] = useState(false);
-  const [rate, setRate] = useState("");
-
-  const currencyChanged = form.currency !== settings.currency;
-  const needsRate = currencyChanged && hasMoneyData;
   useEffect(() => {
     gqlFetch<{
       currencyChoices: CurrencyInfo[];
@@ -482,149 +598,197 @@ function CompanyPreferencesForm({
   }, []);
 
   const handleThemeChange = (v: string) => {
-    setForm((f) => ({ ...f, theme: v }));
+    setValue("theme", v, { shouldDirty: true });
     setTheme(v); // applies immediately
   };
 
-const savedTheme = useRef({ brandColor: settings.brandColor, appearance: settings.appearance });
-useEffect(() => {
-  savedTheme.current = { brandColor: settings.brandColor, appearance: settings.appearance };
-}, [settings.brandColor, settings.appearance]);
-useEffect(() => () => applyTheme(savedTheme.current.brandColor, savedTheme.current.appearance), []);
+  const savedTheme = useRef({
+    brandColor: settings.brandColor,
+    appearance: settings.appearance,
+  });
+  useEffect(() => {
+    savedTheme.current = {
+      brandColor: settings.brandColor,
+      appearance: settings.appearance,
+    };
+  }, [settings.brandColor, settings.appearance]);
+  // On leaving the page, drop any unsaved live preview and restore the saved look.
+  useEffect(
+    () => () =>
+      applyTheme(savedTheme.current.brandColor, savedTheme.current.appearance),
+    [],
+  );
 
-const handleAppearanceChange = ({ brandColor, appearance }: AppearanceValue) => {
-  setForm((f) => ({ ...f, brandColor, appearance: isDefaultAppearance(appearance) ? {} : appearance }));
-  applyTheme(brandColor, appearance, { persist: false }); // live preview of the whole app
-};
+  const handleAppearanceChange = ({
+    brandColor,
+    appearance,
+  }: AppearanceValue) => {
+    setValue("brandColor", brandColor, { shouldDirty: true });
+    setValue("appearance", isDefaultAppearance(appearance) ? {} : appearance, {
+      shouldDirty: true,
+    });
+    applyTheme(brandColor, appearance, { persist: false }); // live preview of the whole app
+  };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    // A currency change with existing financial data requires an exchange rate.
+  const onSubmit = async (validated: PreferencesValues) => {
+    // The "rate is required" rule already passed (it's in the schema). What's left is the
+    // human confirmation before converting every stored amount.
     if (needsRate) {
-      if (!(Number(rate) > 0)) {
-        toast.error(
-          "Enter the exchange rate to convert your existing amounts.",
-        );
-        return;
-      }
-
-      // Ask the user to confirm before converting existing financial records.
       const ok = await confirm({
-        title: `Convert all amounts to ${form.currency}?`,
-        description: `Every recorded amount will be multiplied by ${rate} and rounded to ${form.currency}'s decimals, immediately. Converting back later will not restore the exact original numbers.`,
+        title: `Convert all amounts to ${validated.currency}?`,
+        description: `Every recorded amount will be multiplied by ${validated.exchangeRate} and rounded to ${validated.currency}'s decimals, immediately. Converting back later will not restore the exact original numbers.`,
         confirmLabel: "Convert",
         destructive: true,
       });
-
       if (!ok) return;
     }
 
-    setSubmitting(true);
+    // Zod strips keys that aren't in the schema. getValues() still holds every setting field
+    // (from defaultValues), so merge it underneath: nothing the old code sent gets dropped.
+    const { exchangeRate, ...rest } = { ...getValues(), ...validated };
 
     try {
       const data = await gqlFetch<{
         updateCompanySettings: {
           success: boolean;
           settings: CompanySettings;
-          errors: any[];
+          errors: { message: string; field?: string }[];
         };
       }>(UPDATE_COMPANY_SETTINGS_MUTATION, {
         input: {
-          ...form,
-          theme: theme ?? form.theme,
-          exchangeRate: needsRate ? rate.trim() : null,
+          ...rest,
+          theme: theme ?? rest.theme,
+          exchangeRate: needsRate ? exchangeRate.trim() : null,
         },
       });
 
       if (data.updateCompanySettings.success) {
         toast.success("Preferences updated.");
-
         onSaved(data.updateCompanySettings.settings);
 
-        const { id: _id, ...freshEditable } =
-          data.updateCompanySettings.settings;
+        const { id: _id, ...fresh } = data.updateCompanySettings.settings;
+        reset({ ...fresh, exchangeRate: "" }); // new baseline + clears the rate
 
-        setForm(freshEditable);
-
-        // Clear the exchange rate after a successful conversion.
         if (needsRate) {
-          setRate("");
-
           // Wipe cached results and reload everything on screen so converted amounts refresh.
           await refreshGraphQLCache();
         }
       } else {
-        toast.error(
-          data.updateCompanySettings.errors?.[0]?.message ??
-            "Could not update settings.",
+        const general = applyServerErrors(
+          form,
+          data.updateCompanySettings.errors,
+          "Could not update settings.",
         );
+        if (general) toast.error(general);
       }
     } catch (err) {
       toast.error(
         err instanceof GraphQLError ? err.message : "Something went wrong.",
       );
-    } finally {
-      setSubmitting(false);
     }
   };
+
   return (
     <section>
       <h2 className="text-lg font-semibold mb-4">Preferences</h2>
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form
+        // The second argument means a validation failure on a field with no visible input
+        // can never make Save look like it did nothing.
+        onSubmit={handleSubmit(onSubmit, () =>
+          toast.error("Please fix the highlighted fields."),
+        )}
+        noValidate
+        className="space-y-4"
+      >
         <div className="grid grid-cols-2 gap-4">
-          <TimezoneSelect
-            value={form.timezone}
-            zones={zones}
-            onChange={(v) => setForm((f) => ({ ...f, timezone: v }))}
+          <Controller
+            control={control}
+            name="timezone"
+            render={({ field }) => (
+              <TimezoneSelect
+                value={field.value}
+                zones={zones}
+                onChange={field.onChange}
+              />
+            )}
           />
+          <Controller
+            control={control}
+            name="currency"
+            render={({ field }) => (
+              <CurrencySelect
+                value={field.value}
+                currencies={currencies}
+                language={values.language}
+                onChange={field.onChange}
+              />
+            )}
+          />
+        </div>
 
-          <CurrencySelect
-            value={form.currency}
-            currencies={currencies}
-            language={form.language}
-            onChange={(v) => setForm((f) => ({ ...f, currency: v }))}
-          />
-        </div>
-        <div>
-          {needsRate && (
-            <ExchangeRateField
-              from={currencies.find((c) => c.code === settings.currency)}
-              to={currencies.find((c) => c.code === form.currency)}
-              rate={rate}
-              language={form.language}
-              onChange={setRate}
+        {needsRate && (
+          <div>
+            <Controller
+              control={control}
+              name="exchangeRate"
+              render={({ field }) => (
+                <ExchangeRateField
+                  from={currencies.find((c) => c.code === settings.currency)}
+                  to={currencies.find((c) => c.code === values.currency)}
+                  rate={field.value}
+                  language={values.language}
+                  onChange={field.onChange}
+                />
+              )}
             />
-          )}
-        </div>
+            {errors.exchangeRate && (
+              <p role="alert" className="mt-1 text-sm text-destructive">
+                {errors.exchangeRate.message}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-4">
-          <Select
-            label="Language"
-            value={form.language}
-            options={LANGUAGES.map((l) => l.value)}
-            onChange={(v) => setForm((f) => ({ ...f, language: v }))}
+          <Controller
+            control={control}
+            name="language"
+            render={({ field }) => (
+              <Select
+                label="Language"
+                value={field.value}
+                options={LANGUAGES.map((l) => l.value)}
+                onChange={field.onChange}
+              />
+            )}
           />
-          <Select
-            label="Date format"
-            value={form.dateFormat}
-            options={DATE_FORMATS}
-            onChange={(v) => setForm((f) => ({ ...f, dateFormat: v }))}
+          <Controller
+            control={control}
+            name="dateFormat"
+            render={({ field }) => (
+              <Select
+                label="Date format"
+                value={field.value}
+                options={DATE_FORMATS}
+                onChange={field.onChange}
+              />
+            )}
           />
         </div>
         <Select
           label="Theme"
-          value={theme ?? form.theme}
+          value={theme ?? values.theme}
           options={THEMES}
           labels={THEME_LABELS}
           onChange={handleThemeChange}
         />
-        <AppearanceEditor brandColor={form.brandColor} appearance={form.appearance} onChange={handleAppearanceChange} />
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        {success && (
-          <p className="text-sm text-green-600">Preferences updated.</p>
-        )}
-        <Button type="submit" disabled={submitting}>
-          {submitting ? "Saving…" : "Save preferences"}
+        <AppearanceEditor
+          brandColor={values.brandColor}
+          appearance={values.appearance}
+          onChange={handleAppearanceChange}
+        />
+        <Button type="submit" disabled={isSubmitting}>
+          {isSubmitting ? "Saving…" : "Save preferences"}
         </Button>
       </form>
     </section>

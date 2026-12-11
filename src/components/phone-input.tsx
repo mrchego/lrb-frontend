@@ -1,10 +1,8 @@
-// components/phone-input.tsx
+
 "use client";
 
 import { useMemo, useState } from "react";
 import PhoneInputLib from "react-phone-number-input/max";
-// Bundled flags. Without this prop the library loads every flag image from a third-party
-// GitHub Pages site on each page view, which is a privacy and availability dependency.
 import flags from "react-phone-number-input/flags";
 import "react-phone-number-input/style.css";
 
@@ -24,10 +22,16 @@ type PhoneInputProps = {
   /** E.164 string ("+254712345678") or "" - exactly what the API stores and returns. */
   value: string;
   onChange: (e164: string) => void;
+
+  /** Error from the form (react-hook-form / zod). */
+  error?: string;
+  onBlur?: () => void;
+
   requirement?: PhoneRequirement;
   required?: boolean;
   disabled?: boolean;
   id?: string;
+
   /**
    * Ask the server for carrier / location / time zone and its stricter verdict.
    * Signed-in screens only: the query needs a session (the register page has none).
@@ -38,6 +42,8 @@ type PhoneInputProps = {
 export function PhoneInput({
   value,
   onChange,
+  error: formError,
+  onBlur,
   requirement = "CONTACT",
   required,
   disabled,
@@ -48,16 +54,18 @@ export function PhoneInput({
 
   // Numbers saved before libphonenumber may be "0712345678"; show them in E.164.
   const e164 = useMemo(() => coerceToE164(value), [value]);
+
   const check = useMemo(
     () => (e164 ? checkPhone(e164, { requirement }) : null),
     [e164, requirement],
   );
+
   const server = usePhoneInspection(check?.ok ? check.e164 : undefined, {
     enabled: inspect,
     requirement,
   });
 
-  const error =
+  const ownError =
     check && !check.ok
       ? touched
         ? check.message
@@ -66,9 +74,13 @@ export function PhoneInput({
         ? server.message
         : null;
 
+  const error = ownError ?? formError ?? null;
+
   let detail = "";
+
   if (check?.ok && !error) {
     const info = server?.info;
+
     detail = [
       phoneTypeLabel(info?.numberType ?? check.type),
       info?.originalCarrier,
@@ -91,13 +103,17 @@ export function PhoneInput({
         countryOptionsOrder={[DEFAULT_PHONE_COUNTRY, "|", "..."]}
         value={e164 || undefined}
         onChange={(next) => onChange(next ?? "")}
-        onBlur={() => setTouched(true)}
+        onBlur={() => {
+          setTouched(true);
+          onBlur?.();
+        }}
         inputComponent={Input}
         required={required}
         disabled={disabled}
         aria-invalid={error ? true : undefined}
         className="flex items-center gap-2"
       />
+
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}

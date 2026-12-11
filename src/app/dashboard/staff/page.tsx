@@ -53,6 +53,20 @@ import {
   branchChoiceMissing,
   branchIdsToSend,
 } from "./branch-picker";
+import { Controller, useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import { Field } from "@/components/form-field";
+import { emailField, optionalText, requiredText } from "@/lib/forms/schemas";
+
+const inviteSchema = z.object({
+  email: emailField(),
+  firstName: requiredText("First name", 100),
+  lastName: optionalText(100),
+  canLogin: z.boolean(),
+});
+type InviteValues = z.infer<typeof inviteSchema>;
+const INVITE_DEFAULTS: InviteValues = { email: "", firstName: "", lastName: "", canLogin: true };
 
 export default function StaffPage() {
   return (
@@ -104,19 +118,23 @@ function StaffPageContent() {
   const [branchIds, setBranchIds] = useState<string[]>([]);
 
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<{
-    email: string;
-    firstName: string;
-    lastName: string;
-    canLogin: boolean;
-  }>({
-    email: "",
-    firstName: "",
-    lastName: "",
-    canLogin: true,
-  });
-  const [submitting, setSubmitting] = useState(false);
-  const [success, setSuccess] = useState<string | null>(null);
+
+const {
+  register,
+  control,
+  handleSubmit,
+  reset,
+  watch,
+  formState: { errors, isSubmitting: submitting },
+} = useForm<InviteValues>({
+  resolver: zodResolver(inviteSchema),
+  defaultValues: INVITE_DEFAULTS,
+});
+
+const canLogin = watch("canLogin");
+const form = watch();
+
+const [success, setSuccess] = useState<string | null>(null);
 
   const showError = (err: unknown) =>
     toast.error(
@@ -281,10 +299,7 @@ function StaffPageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invitationsPage]);
 
-  const update =
-    (key: "email" | "firstName" | "lastName") =>
-    (e: React.ChangeEvent<HTMLInputElement>) =>
-      setForm((f) => ({ ...f, [key]: e.target.value }));
+
 
   const refreshAfterInvite = async (canLogin: boolean) => {
     if (canLogin) {
@@ -294,59 +309,51 @@ function StaffPageContent() {
     }
   };
 
-  const handleInvite = async () => {
-    setSubmitting(true);
+  const handleInvite = handleSubmit(async (values) => {
+  try {
+    const data = await gqlFetch<{
+      inviteStaff: {
+        success: boolean;
+        invitation: any;
+        errors: any[];
+      };
+    }>(INVITE_STAFF_MUTATION, {
+      email: values.email,
+      firstName: values.firstName,
+      lastName: values.lastName,
+      canLogin: values.canLogin,
+      roleId: values.canLogin ? access.roleId : null,
+      permissionCodenames: values.canLogin
+        ? Array.from(access.codenames)
+        : null,
+      branchIds: values.canLogin
+        ? branchIdsToSend(branches, branchIds)
+        : null,
+    });
 
-    try {
-      const data = await gqlFetch<{
-        inviteStaff: {
-          success: boolean;
-          invitation: any;
-          errors: any[];
-        };
-      }>(INVITE_STAFF_MUTATION, {
-        email: form.email,
-        firstName: form.firstName,
-        lastName: form.lastName,
-        canLogin: form.canLogin,
-        roleId: form.canLogin ? access.roleId : null,
-        permissionCodenames: form.canLogin
-          ? Array.from(access.codenames)
-          : null,
-        branchIds: form.canLogin ? branchIdsToSend(branches, branchIds) : null,   // NEW
-      });
+    if (data.inviteStaff.success) {
+      toast.success(
+        values.canLogin
+          ? `Invitation sent to ${values.email}.`
+          : `${values.firstName} ${values.lastName} added as a staff record (no system login).`,
+      );
 
-      if (data.inviteStaff.success) {
-        toast.success(
-          form.canLogin
-            ? `Invitation sent to ${form.email}.`
-            : `${form.firstName} ${form.lastName} added as a staff record (no system login).`,
-        );
+      setOpen(false);
 
-        setOpen(false);
+      await refreshAfterInvite(values.canLogin);
 
-        await refreshAfterInvite(form.canLogin);
-
-        setForm({
-          email: "",
-          firstName: "",
-          lastName: "",
-          canLogin: true,
-        });
-
-        setAccess(EMPTY_ACCESS);
-        setBranchIds([]);                                                          // NEW
-      } else {
-        toast.error(
-          data.inviteStaff.errors?.[0]?.message ?? "Failed to add staff.",
-        );
-      }
-    } catch (err) {
-      showError(err);
-    } finally {
-      setSubmitting(false);
+      reset(INVITE_DEFAULTS);
+      setAccess(EMPTY_ACCESS);
+      setBranchIds([]);
+    } else {
+      toast.error(
+        data.inviteStaff.errors?.[0]?.message ?? "Failed to add staff.",
+      );
     }
-  };
+  } catch (err) {
+    showError(err);
+  }
+});
   if (!user) return null;
 
   const missing = [
@@ -377,70 +384,94 @@ function StaffPageContent() {
             </DialogHeader>
             {/* single column on mobile, two columns from sm up */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <Label>First Name*</Label>
-                <Input value={form.firstName} onChange={update("firstName")} />
-              </div>
-              <div>
-                <Label>Last Name</Label>
-                <Input value={form.lastName} onChange={update("lastName")} />
-              </div>
-              <div className="col-span-1 sm:col-span-2">
-                <Label>Email*</Label>
-                <Input
-                  type="email"
-                  value={form.email}
-                  onChange={update("email")}
-                />
-              </div>
+  <Field
+    label="First Name*"
+    htmlFor="inv-first"
+    error={errors.firstName?.message}
+  >
+    <Input
+      id="inv-first"
+      {...register("firstName")}
+    />
+  </Field>
 
-              <div className="col-span-1 sm:col-span-2 flex items-start sm:items-center gap-2 rounded-md border p-3">
-                <Checkbox
-                  className="mt-0.5 sm:mt-0"
-                  checked={form.canLogin}
-                  onCheckedChange={(v) => {
-                    const canLogin = !!v;
+  <Field
+    label="Last Name"
+    htmlFor="inv-last"
+    error={errors.lastName?.message}
+  >
+    <Input
+      id="inv-last"
+      {...register("lastName")}
+    />
+  </Field>
 
-                    setForm((f) => ({
-                      ...f,
-                      canLogin,
-                    }));
+  <Field
+    label="Email*"
+    htmlFor="inv-email"
+    error={errors.email?.message}
+    className="col-span-1 sm:col-span-2"
+  >
+    <Input
+      id="inv-email"
+      type="email"
+      {...register("email")}
+    />
+  </Field>
 
-                    if (!canLogin) {
-                      setAccess(EMPTY_ACCESS);
-                      setBranchIds([]);                                            // NEW
-                    }
-                  }}
-                />
-                <div>
-                  <p className="text-sm font-medium">
-                    Can log in and operate the system
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Uncheck this to add them as a staff record only — e.g. for
-                    HR tracking, without giving them any system access.
-                  </p>
-                </div>
-              </div>
+  <Controller
+    control={control}
+    name="canLogin"
+    render={({ field }) => (
+      <div className="col-span-1 sm:col-span-2 flex items-start sm:items-center gap-2 rounded-md border p-3">
+        <Checkbox
+          className="mt-0.5 sm:mt-0"
+          checked={field.value}
+          onCheckedChange={(v) => {
+            const on = !!v;
 
-              {form.canLogin && (
-                <div className="col-span-1 sm:col-span-2">
-                  <AccessPicker
-                    roles={roles}
-                    permissions={permissions}
-                    value={access}
-                    onChange={setAccess}
-                    disabled={submitting}
-                  />
-                  <BranchPicker
-                    branches={branches}
-                    value={branchIds}
-                    onChange={setBranchIds}
-                    disabled={submitting}
-                  />
-                </div>
-              )}
-            </div>
+            field.onChange(on);
+
+            if (!on) {
+              setAccess(EMPTY_ACCESS);
+              setBranchIds([]);
+            }
+          }}
+        />
+
+        <div>
+          <p className="text-sm font-medium">
+            Can log in and operate the system
+          </p>
+
+          <p className="text-xs text-muted-foreground">
+            Uncheck this to add them as a staff record only — e.g. for
+            HR tracking, without giving them any system access.
+          </p>
+        </div>
+      </div>
+    )}
+  />
+
+  {canLogin && (
+    <div className="col-span-1 sm:col-span-2">
+      <AccessPicker
+        roles={roles}
+        permissions={permissions}
+        value={access}
+        onChange={setAccess}
+        disabled={submitting}
+      />
+
+      <BranchPicker
+        branches={branches}
+        value={branchIds}
+        onChange={setBranchIds}
+        disabled={submitting}
+      />
+    </div>
+  )}
+</div>
             {missing.length > 0 && (
               <p className="text-xs text-muted-foreground">
                 Still needed: {missing.join(", ")}.
